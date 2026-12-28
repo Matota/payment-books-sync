@@ -1,0 +1,83 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false # no dependencies yet
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: docker build -t payment-books-sync .
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+      - run: terraform -chdir=infra fmt -check
+      - run: terraform -chdir=infra init -backend=false
+      - run: terraform -chdir=infra validate
+
+  deploy:
+    needs: [test, terraform]
+    # Skipped until the AWS_ROLE_ARN repository variable is set. See docs/deploy.md.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NAME: payment-books-sync
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/payment-books-sync:${{ github.sha }}
+        run: |
+          docker buildx build --platform linux/arm64 --provenance=false \
+            --build-arg VERSION="$GITHUB_SHA" -t "$IMAGE" --push .
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: Deploy
+        run: |
+          aws ecs describe-task-definition --task-definition "$NAME" --query taskDefinition \
+            | jq --arg image "$IMAGE" '.containerDefinitions[0].image = $image
+                | {family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions, requiresCompatibilities, cpu, memory, runtimePlatform}' \
+            > task.json
+          arn=$(aws ecs register-task-definition --cli-input-json file://task.json --query taskDefinition.taskDefinitionArn --output text)
+          aws ecs update-service --cluster "$NAME" --service "$NAME" --task-definition "$arn" > /dev/null
+          aws ecs wait services-stable --cluster "$NAME" --services "$NAME"
+      - name: Check the live version
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          # The wait above also succeeds after an automatic rollback, so check what is running.
+          for _ in $(seq 1 12); do
+            live=$(curl -fsS --max-time 10 "$API_URL/healthz" | jq -r .version) || live=unreachable
+            [ "$live" = "$GITHUB_SHA" ] && exit 0
+            sleep 10
+          done
+          echo "Live version is $live, expected $GITHUB_SHA"
+          exit 1
