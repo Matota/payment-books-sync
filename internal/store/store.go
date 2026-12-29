@@ -34,7 +34,14 @@ type Event struct {
 
 // Open connects to the database and applies new migrations.
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	settings, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("connect to database: %w", err)
+	}
+	// Each worker holds one connection as a lock and uses a second one. The
+	// default can be four, which would leave workers waiting for each other.
+	settings.MaxConns = 12
+	pool, err := pgxpool.NewWithConfig(ctx, settings)
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}

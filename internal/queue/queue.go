@@ -1,4 +1,4 @@
-// Package queue sends event IDs to SQS.
+// Package queue sends event IDs to SQS and receives them.
 package queue
 
 import (
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -55,4 +56,56 @@ func (q *Queue) Send(ctx context.Context, eventIDs []string) ([]string, error) {
 		failures = append(failures, fmt.Errorf("send to queue: %s: %s", aws.ToString(failure.Code), aws.ToString(failure.Message)))
 	}
 	return sent, errors.Join(failures...)
+}
+
+// hold is how long SQS keeps a received message from other workers. It must be
+// longer than a worker spends on one message.
+const hold = 2 * time.Minute
+
+type Message struct {
+	EventID string
+	Attempt int // 1 the first time
+	receipt string
+}
+
+// Receive waits up to 20 seconds for a message. It returns false if none came.
+func (q *Queue) Receive(ctx context.Context) (Message, bool, error) {
+	output, err := q.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+		QueueUrl:                    &q.url,
+		MaxNumberOfMessages:         1,
+		WaitTimeSeconds:             20,
+		VisibilityTimeout:           int32(hold.Seconds()),
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameApproximateReceiveCount},
+	})
+	if err != nil {
+		return Message{}, false, fmt.Errorf("receive from queue: %w", err)
+	}
+	if len(output.Messages) == 0 {
+		return Message{}, false, nil
+	}
+	message := output.Messages[0]
+	attempt, err := strconv.Atoi(message.Attributes[string(types.MessageSystemAttributeNameApproximateReceiveCount)])
+	if err != nil {
+		return Message{}, false, fmt.Errorf("receive from queue: no receive count: %w", err)
+	}
+	return Message{EventID: aws.ToString(message.Body), Attempt: attempt, receipt: aws.ToString(message.ReceiptHandle)}, true, nil
+}
+
+// Done removes a handled message.
+func (q *Queue) Done(ctx context.Context, message Message) error {
+	if _, err := q.client.DeleteMessage(ctx, &sqs.DeleteMessageInput{QueueUrl: &q.url, ReceiptHandle: &message.receipt}); err != nil {
+		return fmt.Errorf("remove from queue: %w", err)
+	}
+	return nil
+}
+
+// Retry makes a message available again after a delay. After five attempts SQS
+// moves it to the dead-letter queue instead.
+func (q *Queue) Retry(ctx context.Context, message Message, after time.Duration) error {
+	if _, err := q.client.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
+		QueueUrl: &q.url, ReceiptHandle: &message.receipt, VisibilityTimeout: int32(after.Seconds()),
+	}); err != nil {
+		return fmt.Errorf("delay retry: %w", err)
+	}
+	return nil
 }

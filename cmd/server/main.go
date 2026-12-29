@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,6 +21,8 @@ import (
 	"github.com/Matota/payment-books-sync/internal/outbox"
 	"github.com/Matota/payment-books-sync/internal/queue"
 	"github.com/Matota/payment-books-sync/internal/store"
+	"github.com/Matota/payment-books-sync/internal/worker"
+	"github.com/Matota/payment-books-sync/internal/zoho"
 )
 
 // version is the git commit, set at build time with -ldflags.
@@ -32,10 +35,20 @@ const (
 
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "check a running server and exit; used by the container health check")
+	list := flag.Bool("review", false, "list payments and refunds that are not in Zoho Books yet, and exit")
+	replay := flag.String("replay", "", "try this payment or refund ID again, and exit")
 	flag.Parse()
 
 	if *healthcheck {
 		if err := checkHealth("http://127.0.0.1:" + config.Port() + "/healthz"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *list || *replay != "" {
+		if err := manage(context.Background(), os.Stdout, os.Getenv("DATABASE_URL"), *replay); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -69,18 +82,24 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, settin
 		return err
 	}
 	defer events.Close()
-	sender, err := queue.New(ctx, settings.QueueURL)
+	jobs, err := queue.New(ctx, settings.QueueURL)
 	if err != nil {
 		return err
 	}
 
-	dispatcher := outbox.New(events, sender, logger, queue.MaxBatch, sweepInterval)
-	dispatchCtx, stopDispatcher := context.WithCancel(context.Background())
+	dispatcher := outbox.New(events, jobs, logger, queue.MaxBatch, sweepInterval)
+	limiter := events.Limiter(settings.ZohoCallsPerMinute)
+	books := &worker.Worker{
+		Queue: jobs, Limiter: limiter, Logger: logger, RetryDelay: settings.RetryDelay,
+		Books: worker.Books{Store: events, Razorpay: settings.Razorpay, Zoho: zoho.New(settings.Zoho, limiter), Logger: logger},
+	}
+	backgroundCtx, stopBackground := context.WithCancel(context.Background())
 	var background sync.WaitGroup
-	background.Go(func() { dispatcher.Run(dispatchCtx) })
-	// Runs before events.Close, so the dispatcher never uses a closed database.
+	background.Go(func() { dispatcher.Run(backgroundCtx) })
+	background.Go(func() { books.Run(backgroundCtx, settings.Workers) })
+	// Runs before events.Close, so neither uses a closed database.
 	defer background.Wait()
-	defer stopDispatcher()
+	defer stopBackground()
 
 	webhook := httpapi.Webhook{Secrets: settings.WebhookSecrets, Store: events, Stored: dispatcher.Wake}
 	server := &http.Server{
@@ -109,6 +128,31 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, settin
 	}
 	if err := <-failed; !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+// manage replays one payment or refund if an ID is given, and otherwise lists
+// everything unfinished.
+func manage(ctx context.Context, out io.Writer, databaseURL, replayID string) error {
+	events, err := store.Open(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer events.Close()
+	if replayID != "" {
+		if err := events.Replay(ctx, replayID); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, replayID, "is queued. The running service will try it again.")
+		return nil
+	}
+	entries, err := events.Unfinished(ctx)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		fmt.Fprintf(out, "%s\t%s\t%s\n", entry.Status, entry.RazorpayID, entry.Reason)
 	}
 	return nil
 }

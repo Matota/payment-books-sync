@@ -16,7 +16,12 @@ resource "aws_sqs_queue" "dead" {
 
 data "aws_iam_policy_document" "task" {
   statement {
-    actions   = ["sqs:SendMessage"]
+    actions = [
+      "sqs:SendMessage",
+      "sqs:ReceiveMessage",
+      "sqs:DeleteMessage",
+      "sqs:ChangeMessageVisibility",
+    ]
     resources = [aws_sqs_queue.events.arn]
   }
 }
