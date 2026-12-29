@@ -11,5 +11,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /server /server
+# Lets the service check that it is talking to the real database.
+COPY certs/rds-ap-south-1.pem /rds-ca.pem
 EXPOSE 8080
 ENTRYPOINT ["/server"]

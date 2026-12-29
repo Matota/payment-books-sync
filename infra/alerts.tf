@@ -24,6 +24,52 @@ resource "aws_cloudwatch_metric_alarm" "server_errors" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
+# Covers failures that callers never see, such as events that cannot be queued.
+resource "aws_cloudwatch_log_metric_filter" "errors" {
+  name           = "${local.name}-errors"
+  log_group_name = aws_cloudwatch_log_group.app.name
+  pattern        = "{ $.level = \"ERROR\" }"
+
+  metric_transformation {
+    namespace = local.name
+    name      = "LoggedErrors"
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "logged_errors" {
+  alarm_name          = "${local.name}-logged-errors"
+  alarm_description   = "The service logged errors. Search its logs for level ERROR."
+  namespace           = local.name
+  metric_name         = "LoggedErrors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+
+  depends_on = [aws_cloudwatch_log_metric_filter.errors]
+}
+
+resource "aws_cloudwatch_metric_alarm" "dead_events" {
+  alarm_name          = "${local.name}-dead-events"
+  alarm_description   = "Events failed five times and need a person."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.dead.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 resource "aws_budgets_budget" "monthly" {
   name         = "${local.name}-monthly"
   budget_type  = "COST"

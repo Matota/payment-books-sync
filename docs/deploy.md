@@ -33,11 +33,24 @@ You need an AWS account, the AWS CLI signed in to it, and Terraform 1.17 or late
    If your account already has a GitHub sign-in provider, import it first:
    `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com`
 
-4. Open the email from AWS and confirm the alert subscription.
-5. In GitHub, under Settings, Secrets and variables, Actions, Variables, add `AWS_ROLE_ARN` and `API_URL` from the Terraform output.
-6. Merge to `main`, or re-run the last `ci` run on `main`.
+4. Save the Razorpay webhook secret. Make up a long random value, and use the same one in the Razorpay dashboard.
 
-The service cannot start until step 6, because there is no image before the first release.
+   ```bash
+   aws secretsmanager put-secret-value --region ap-south-1 \
+     --secret-id payment-books-sync/razorpay-webhook-secrets --secret-string 'YOUR-SECRET'
+   ```
+
+5. Open the email from AWS and confirm the alert subscription.
+6. In GitHub, under Settings, Secrets and variables, Actions, Variables, add `AWS_ROLE_ARN` and `API_URL` from the Terraform output.
+7. Merge to `main`, or re-run the last `ci` run on `main`.
+
+The service cannot start until step 7, because there is no image before the first release.
+
+8. In Razorpay, set the webhook URL to the `api_url` output followed by `/webhooks/razorpay`.
+
+## Change the infrastructure
+
+Run `terraform apply` before merging code that needs the change. New settings and secrets reach the service at the next release, so re-run the last `ci` run on `main` if nothing else is being merged.
 
 ## Check a release
 
@@ -67,21 +80,28 @@ aws logs tail /payment-books-sync/service --follow
 
 ## Cost
 
-About $10 a month in Mumbai before tax, for 730 hours at [AWS list prices](https://aws.amazon.com/pricing/) on 28 December 2026.
+About $29 a month in Mumbai before tax, for 730 hours at [AWS list prices](https://aws.amazon.com/pricing/) on 28 December 2026.
 
 | Item | USD a month |
 |---|---|
 | Fargate, 0.25 vCPU and 0.5 GB, ARM | 5.30 |
 | One public IPv4 address | 3.65 |
-| Service discovery, DNS zone, logs, alarm | About 1 |
+| Postgres, db.t4g.micro | 15.33 |
+| Database storage, 20 GB | 2.62 |
+| Two secrets | 0.80 |
+| Service discovery, DNS zone, logs, alarms | About 1 |
+| SQS | Free at this volume |
 | API Gateway, per million requests | 1.05 |
 
-The database in week 4 adds about $18. You get an email at half of the $30 budget, and when AWS forecasts that you will pass it. A budget warns you but does not stop spending.
+You get an email at half of the $40 budget, and when AWS forecasts that you will pass it. A budget warns you but does not stop spending.
 
-To stop paying for the task between sessions, set the count to 0, and back to 1 later:
+To pay less between sessions, stop the task and the database. AWS starts a stopped database again after seven days.
 
 ```bash
 aws ecs update-service --cluster payment-books-sync --service payment-books-sync --desired-count 0
+aws rds stop-db-instance --db-instance-identifier payment-books-sync
 ```
 
-To remove everything, delete the images in ECR and run `terraform destroy`.
+Start the database first when you come back, with `aws rds start-db-instance`, and then set the count to 1.
+
+To remove everything, delete the images in ECR and run `terraform destroy`. AWS keeps a final database snapshot, which you can delete by hand.
