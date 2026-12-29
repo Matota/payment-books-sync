@@ -18,6 +18,9 @@ var migrations embed.FS
 // Any fixed number works; it stops two starting tasks from migrating at once.
 const migrationLock = 7_201_944
 
+// markTimeout limits how long marking sent events can delay a shutdown.
+const markTimeout = 5 * time.Second
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -96,37 +99,43 @@ func (s *Store) SaveEvent(ctx context.Context, event Event) (bool, error) {
 // If the service stops after send and before the commit, those events are sent
 // again later. Consumers must therefore accept repeats.
 func (s *Store) QueueEvents(ctx context.Context, limit int, send func(context.Context, []string) ([]string, error)) (int, error) {
-	queued := 0
-	var sendErr error // may come with some events sent, which must still be marked
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// SKIP LOCKED lets several tasks work without sending the same events.
-		rows, err := tx.Query(ctx, `
-			SELECT event_id FROM webhook_events
-			WHERE queued_at IS NULL
-			ORDER BY received_at
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED`, limit)
-		if err != nil {
-			return err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil || len(ids) == 0 {
-			return err
-		}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("queue events: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // does nothing after a commit
 
-		var sent []string
-		sent, sendErr = send(ctx, ids)
-		if len(sent) == 0 {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `UPDATE webhook_events SET queued_at = now() WHERE event_id = ANY($1)`, sent); err != nil {
-			return err
-		}
-		queued = len(sent)
-		return nil
-	})
+	// SKIP LOCKED lets several tasks work without sending the same events.
+	rows, err := tx.Query(ctx, `
+		SELECT event_id FROM webhook_events
+		WHERE queued_at IS NULL
+		ORDER BY received_at
+		LIMIT $1
+		FOR UPDATE SKIP LOCKED`, limit)
+	if err != nil {
+		return 0, fmt.Errorf("queue events: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("queue events: %w", err)
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	sent, sendErr := send(ctx, ids) // an error may come with some events sent
+	if len(sent) == 0 {
+		return 0, sendErr
+	}
+	// Events that were sent must be marked, even if ctx ended during the send.
+	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markTimeout)
+	defer cancel()
+	_, err = tx.Exec(markCtx, `UPDATE webhook_events SET queued_at = now() WHERE event_id = ANY($1)`, sent)
+	if err == nil {
+		err = tx.Commit(markCtx)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("queue events: %w", errors.Join(err, sendErr))
 	}
-	return queued, sendErr
+	return len(sent), sendErr
 }
