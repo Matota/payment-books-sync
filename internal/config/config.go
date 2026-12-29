@@ -38,13 +38,16 @@ func Load() (Config, error) {
 	}
 
 	var problems []error
-	for name, missing := range map[string]bool{
-		"DATABASE_URL":             config.DatabaseURL == "",
-		"QUEUE_URL":                config.QueueURL == "",
-		"RAZORPAY_WEBHOOK_SECRETS": len(config.WebhookSecrets) == 0,
+	for _, setting := range []struct {
+		name    string
+		missing bool
+	}{
+		{"DATABASE_URL", config.DatabaseURL == ""},
+		{"QUEUE_URL", config.QueueURL == ""},
+		{"RAZORPAY_WEBHOOK_SECRETS", len(config.WebhookSecrets) == 0},
 	} {
-		if missing {
-			problems = append(problems, fmt.Errorf("%s is not set", name))
+		if setting.missing {
+			problems = append(problems, fmt.Errorf("%s is not set", setting.name))
 		}
 	}
 	return config, errors.Join(problems...)

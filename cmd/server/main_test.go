@@ -22,6 +22,7 @@ import (
 
 	"github.com/Matota/payment-books-sync/internal/config"
 	"github.com/Matota/payment-books-sync/internal/razorpay"
+	"github.com/Matota/payment-books-sync/internal/store"
 )
 
 // These tests run the real server against the database and queue in compose.yaml.
@@ -198,6 +199,27 @@ func TestRepeatedAndReorderedEventsAreStoredAndQueuedOnce(t *testing.T) {
 		if queued[event.id] != 1 {
 			t.Errorf("%s was queued %d times, want 1", event.id, queued[event.id])
 		}
+	}
+}
+
+func TestEventsSentAsTheServiceStopsAreMarkedAsQueued(t *testing.T) {
+	system := newSystem(t)
+	events, err := store.Open(t.Context(), system.settings.DatabaseURL)
+	must(t, err)
+	defer events.Close()
+	_, err = events.SaveEvent(t.Context(), store.Event{ID: "evt_1", Type: "payment.captured", OccurredAt: time.Now(), Payload: []byte("{}")})
+	must(t, err)
+
+	ctx, stop := context.WithCancel(t.Context())
+	queued, err := events.QueueEvents(ctx, 10, func(_ context.Context, ids []string) ([]string, error) {
+		stop()
+		return ids, nil
+	})
+	if queued != 1 || err != nil {
+		t.Errorf("queued %d, error %v; want 1 and no error", queued, err)
+	}
+	if waiting := system.count(t, "queued_at IS NULL"); waiting != 0 {
+		t.Errorf("%d events would be sent again, want 0", waiting)
 	}
 }
 
