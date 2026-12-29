@@ -66,7 +66,12 @@ resource "aws_db_instance" "main" {
 
   # Kept short because free-plan accounts can refuse more. Raise it for a real customer.
   backup_retention_period   = 1
-  final_snapshot_identifier = "${local.name}-final"
+  final_snapshot_identifier = "${local.name}-final-${random_id.final_snapshot.hex}"
+}
+
+# A snapshot outlives terraform destroy, so its name must differ each time.
+resource "random_id" "final_snapshot" {
+  byte_length = 4
 }
 
 resource "aws_secretsmanager_secret" "database_url" {
@@ -81,4 +86,11 @@ resource "aws_secretsmanager_secret_version" "database_url" {
     "?sslmode=verify-full&sslrootcert=/rds-ca.pem",
   ])
   secret_string_wo_version = local.password_version
+
+  # A replaced database gets a new password. Use resource_id here, not the whole
+  # database: a resize would then put a password in the secret that the database
+  # does not have.
+  lifecycle {
+    replace_triggered_by = [aws_db_instance.main.resource_id]
+  }
 }
