@@ -1,0 +1,37 @@
+# Local development only. The secrets here are not used anywhere else.
+services:
+  app:
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      DATABASE_URL: postgres://app:local@postgres:5432/app
+      QUEUE_URL: http://queue:9324/000000000000/payment-events
+      RAZORPAY_WEBHOOK_SECRETS: ${RAZORPAY_WEBHOOK_SECRETS:-local-secret}
+      AWS_ENDPOINT_URL_SQS: http://queue:9324
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    depends_on:
+      postgres: { condition: service_healthy }
+      queue: { condition: service_healthy }
+
+  postgres:
+    image: postgres:18-alpine
+    ports: ["127.0.0.1:5433:5432"]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: local
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app"]
+      interval: 1s
+      retries: 30
+
+  # Stands in for SQS. The web page at http://localhost:9325 shows what is queued.
+  queue:
+    image: softwaremill/elasticmq-native:1.7.1
+    ports: ["127.0.0.1:9324:9324", "127.0.0.1:9325:9325"]
+    volumes: ["./dev/elasticmq.conf:/opt/elasticmq.conf:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9324/?Action=ListQueues"]
+      interval: 1s
+      retries: 30

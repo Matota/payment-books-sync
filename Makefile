@@ -1,10 +1,15 @@
-.PHONY: run test check image
+.PHONY: run send test check image
 
 run:
-	go run ./cmd/server
+	docker compose up --build
 
+send:
+	go run ./cmd/sendevent $(ARGS)
+
+# Uses the database and queue from docker compose.
 test:
-	go test -race ./...
+	docker compose up --wait postgres queue
+	REQUIRE_SERVICES=1 go test -race ./...
 
 check:
 	test -z "$$(gofmt -l .)"

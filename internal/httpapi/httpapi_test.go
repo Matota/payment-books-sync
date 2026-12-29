@@ -22,7 +22,7 @@ func TestRoutes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			New(slog.New(slog.DiscardHandler), "abc123").ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
+			New(slog.New(slog.DiscardHandler), "abc123", Webhook{}).ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
 			if response.Code != test.status {
 				t.Fatalf("status = %d, want %d", response.Code, test.status)
 			}
@@ -32,7 +32,7 @@ func TestRoutes(t *testing.T) {
 
 func TestHealthReportsTheDeployedVersion(t *testing.T) {
 	response := httptest.NewRecorder()
-	New(slog.New(slog.DiscardHandler), "abc123").ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	New(slog.New(slog.DiscardHandler), "abc123", Webhook{}).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 
 	var body map[string]string
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
@@ -48,7 +48,7 @@ func TestRequestLogHasStatusAndNoSecrets(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/nope?token=query-secret", strings.NewReader("body-secret"))
 	request.Header.Set("X-Razorpay-Signature", "header-secret")
 	response := httptest.NewRecorder()
-	New(slog.New(slog.NewJSONHandler(&logs, nil)), "abc123").ServeHTTP(response, request)
+	New(slog.New(slog.NewJSONHandler(&logs, nil)), "abc123", Webhook{}).ServeHTTP(response, request)
 
 	var line map[string]any
 	if err := json.Unmarshal(logs.Bytes(), &line); err != nil {
