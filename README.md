@@ -7,6 +7,7 @@ An online brand collects through Razorpay and keeps its accounts in Zoho Books. 
 **Status:** it records payments and refunds in Zoho Books, tested against a stand-in for Zoho. It has not run against a real Zoho Books account yet.
 
 - [Design](docs/design.md): how it will work, and why
+- [System design](docs/system-design.md): the whole system in detail, with diagrams
 - [Deploy](docs/deploy.md): first-time AWS setup, releases, rollback and cost
 
 ## Run it

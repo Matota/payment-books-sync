@@ -1,5 +1,7 @@
 # Design: payment-to-books sync
 
+The full picture, with diagrams, is in the [system design](system-design.md).
+
 Status: draft for review, 29 December 2026. Steps 1 to 4 below are built, and tested against a stand-in for Zoho Books.
 
 ## Problem
