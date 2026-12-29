@@ -7,6 +7,16 @@ services:
       DATABASE_URL: postgres://app:local@postgres:5432/app
       QUEUE_URL: http://queue:9324/000000000000/payment-events
       RAZORPAY_WEBHOOK_SECRETS: ${RAZORPAY_WEBHOOK_SECRETS:-local-secret}
+      RAZORPAY_API_URL: ${RAZORPAY_API_URL:-http://fakeapis:9000}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-rzp_test_local}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-local}
+      ZOHO_API_URL: ${ZOHO_API_URL:-http://fakeapis:9000}
+      ZOHO_ACCOUNTS_URL: ${ZOHO_ACCOUNTS_URL:-http://fakeapis:9000}
+      ZOHO_CLIENT_ID: ${ZOHO_CLIENT_ID:-local}
+      ZOHO_CLIENT_SECRET: ${ZOHO_CLIENT_SECRET:-local}
+      ZOHO_REFRESH_TOKEN: ${ZOHO_REFRESH_TOKEN:-local-refresh-token}
+      ZOHO_ORGANIZATION_ID: ${ZOHO_ORGANIZATION_ID:-60000000001}
+      ZOHO_ACCOUNT_ID: ${ZOHO_ACCOUNT_ID:-acc_razorpay}
       AWS_ENDPOINT_URL_SQS: http://queue:9324
       AWS_REGION: ap-south-1
       AWS_ACCESS_KEY_ID: local
@@ -14,6 +24,15 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       queue: { condition: service_healthy }
+      fakeapis: { condition: service_started }
+
+  # Stands in for Zoho Books and Razorpay. http://localhost:9000 shows what was recorded.
+  fakeapis:
+    image: golang:1.27-alpine
+    command: ["go", "run", "./cmd/fakeapis"]
+    working_dir: /src
+    volumes: [".:/src:ro"]
+    ports: ["127.0.0.1:9000:9000"]
 
   postgres:
     image: postgres:18-alpine

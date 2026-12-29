@@ -77,7 +77,8 @@ func newSystem(t *testing.T) *system {
 		}
 	})
 	return &system{
-		settings: config.Config{DatabaseURL: url, QueueURL: *created.QueueUrl, WebhookSecrets: []string{secret}},
+		// No workers, so that tests can look at the queue. See worker_test.go.
+		settings: config.Config{DatabaseURL: url, QueueURL: *created.QueueUrl, WebhookSecrets: []string{secret}, ZohoCallsPerMinute: 28},
 		db:       db, sqs: client,
 	}
 }

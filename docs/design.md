@@ -1,6 +1,6 @@
 # Design: payment-to-books sync
 
-Status: draft for review, 29 December 2026. Steps 1 and 2 below are built.
+Status: draft for review, 29 December 2026. Steps 1 to 4 below are built, and tested against a stand-in for Zoho Books.
 
 ## Problem
 
@@ -39,13 +39,26 @@ flowchart LR
 | Razorpay [waits 5 seconds](https://razorpay.com/docs/webhooks/best-practices) for a reply | Store and reply. Never call Zoho in the request |
 | Events can repeat and arrive out of order | Unique event ID. A refund that arrives before its payment waits and retries |
 | After 24 hours of failures the webhook is disabled | Alert on the first failed delivery. The nightly job fills the gap |
-| Zoho Books allows [30 calls a minute, and 1,000 a day on the free plan](https://www.zoho.com/books/api/v3/) | One shared rate limiter. At two calls a payment, the free plan covers about 500 payments a day |
+| Zoho Books allows [30 calls a minute, and 1,000 a day on the free plan](https://www.zoho.com/books/api/v3/) | One rate limiter in Postgres, shared by all copies of the service, set to 28 a minute. If Zoho still refuses, all calls stop for a minute, then for twice as long each time, up to an hour. At two calls a payment, the free plan covers about 500 payments a day |
 
 ## Not posting twice
 
-The network can fail after Zoho saves a payment and before we hear back, so a retry must be safe. Remembering in our own database is not enough, because we would not know the first call worked.
+The network can fail after Zoho saves a payment and before we hear back, so a retry must be safe. Four things make it so:
 
-Zoho Books can [update or create a payment by a unique custom field](https://www.zoho.com/books/api/v3/customer-payments/). We store the Razorpay payment ID in that field and send the same request on every retry, so a repeat updates the same entry and does not add a second one. This also covers a gap in step 1: the signature covers the body but not the event ID, so someone who copied a signed event could resend it under a new ID. The test for this is 500 events with 100 repeats and no double entries.
+1. **A unique key in Zoho.** Zoho Books can [update or create a payment by a unique custom field](https://www.zoho.com/books/api/v3/customer-payments/). We store the Razorpay payment ID there, so a repeat updates the same entry.
+2. **The decision is saved before the write.** After a lost reply the invoice is already paid, so matching again would find nothing left to pay and send a good payment to review. A retry skips matching and sends the same request.
+3. **A finished payment is never written again.** Finance may have edited it since, and an update would undo that.
+4. **One worker at a time per payment**, using a Postgres lock. Refunds need this, because Zoho has no unique key for them: we look for the refund ID first, then write.
+
+Both keys come from the signed body. This closes a gap in step 1: the signature does not cover the event ID, so someone who copied a signed event could resend it under a new ID. We accept that such a copy is stored and queued, because it cannot reach the books twice.
+
+The test sends 500 events, 100 of them repeats and half of those under a new event ID. Meanwhile about one write in five loses its reply, other calls fail, and the service restarts. All 400 payments end up in the books once.
+
+**What is left.** If a refund request is still in progress at Zoho when the retry looks for it, it could be written twice. The first retry waits 30 seconds, and the nightly comparison should catch the rest.
+
+## Refunds
+
+Zoho Books only refunds money that is [not applied to an invoice](https://www.zoho.com/us/books/kb/payments/invoice-refund.html), and we apply every payment in full. So a refund goes to review first. Finance either clears the applied amount and replays it, or issues a credit note by hand. We do not choose for them, because the choice affects tax.
 
 ## Choices
 
@@ -69,7 +82,7 @@ Zoho Books can [update or create a payment by a unique custom field](https://www
 
 | Failure | Effect | How we find out |
 |---|---|---|
-| Zoho is down or credentials expire | Events wait in the queue, then go to the dead-letter queue | Slack alert; Replay after the fix |
+| Zoho is down or credentials expire | Five attempts over about 40 minutes, then the dead-letter queue | Alert on the first error and on the dead-letter queue. Replay after the fix |
 | Database is down | Receiver returns an error and Razorpay retries for 24 hours | 5xx alarm |
 | A release is broken | ECS keeps the old version | The pipeline fails |
 | An event never arrives | Payment missing in Zoho Books | Nightly comparison |
@@ -80,5 +93,6 @@ Week 3: this document, health check, pipeline, AWS setup. Week 4: signed webhook
 
 ## Open questions
 
-- How should a refund on a fully applied payment be recorded? Zoho documents refunds for excess payments, so this may need a credit note. To test in week 5.
+- Does a real Zoho Books account behave like our stand-in? Check these first: the update by custom field, repeating it for an invoice that is already paid, and the refund fields.
+- Would finance want refunds recorded as credit notes automatically?
 - Is one free Zoho Books organisation enough to test with, given the daily limit?

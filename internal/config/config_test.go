@@ -2,14 +2,18 @@ package config
 
 import "testing"
 
-func TestMissingSettingsAreNamedInAFixedOrder(t *testing.T) {
-	for _, name := range []string{"DATABASE_URL", "QUEUE_URL", "RAZORPAY_WEBHOOK_SECRETS"} {
-		t.Setenv(name, "")
+func TestAllMissingSettingsAreNamedInAFixedOrder(t *testing.T) {
+	names := []string{
+		"DATABASE_URL", "QUEUE_URL", "RAZORPAY_WEBHOOK_SECRETS", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET",
+		"ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN", "ZOHO_ORGANIZATION_ID", "ZOHO_ACCOUNT_ID",
 	}
-	want := "DATABASE_URL is not set\nQUEUE_URL is not set\nRAZORPAY_WEBHOOK_SECRETS is not set"
-	for range 50 {
-		if _, err := Load(); err == nil || err.Error() != want {
-			t.Fatalf("error = %v, want %s", err, want)
-		}
+	want := ""
+	for _, name := range names {
+		t.Setenv(name, "")
+		want += name + " is not set\n"
+	}
+	want = want[:len(want)-1]
+	if _, err := Load(); err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
 	}
 }

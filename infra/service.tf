@@ -49,12 +49,19 @@ resource "aws_secretsmanager_secret" "webhook_secrets" {
   recovery_window_in_days = 7
 }
 
+# Holds JSON with the Razorpay and Zoho credentials. Also set by hand.
+resource "aws_secretsmanager_secret" "api_credentials" {
+  name                    = "${local.name}/api-credentials"
+  recovery_window_in_days = 7
+}
+
 data "aws_iam_policy_document" "read_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.database_url.arn,
       aws_secretsmanager_secret.webhook_secrets.arn,
+      aws_secretsmanager_secret.api_credentials.arn,
     ]
   }
 }
@@ -100,10 +107,15 @@ resource "aws_ecs_task_definition" "app" {
       { name = "PORT", value = tostring(local.port) },
       { name = "QUEUE_URL", value = aws_sqs_queue.events.url },
     ]
-    secrets = [
+    secrets = concat([
       { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn },
       { name = "RAZORPAY_WEBHOOK_SECRETS", valueFrom = aws_secretsmanager_secret.webhook_secrets.arn },
-    ]
+      ], [
+      for name in [
+        "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET",
+        "ZOHO_REFRESH_TOKEN", "ZOHO_ORGANIZATION_ID", "ZOHO_ACCOUNT_ID",
+      ] : { name = name, valueFrom = "${aws_secretsmanager_secret.api_credentials.arn}:${name}::" }
+    ])
     healthCheck = {
       command     = ["CMD", "/server", "-healthcheck"]
       interval    = 15

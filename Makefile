@@ -1,10 +1,16 @@
-.PHONY: run send test check image
+.PHONY: run send review replay test check image
 
 run:
 	docker compose up --build
 
 send:
 	go run ./cmd/sendevent $(ARGS)
+
+review:
+	docker compose exec app /server -review
+
+replay:
+	docker compose exec app /server -replay $(ID)
 
 # Uses the database and queue from docker compose.
 test:

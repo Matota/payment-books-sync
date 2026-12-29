@@ -40,13 +40,54 @@ You need an AWS account, the AWS CLI signed in to it, and Terraform 1.17 or late
      --secret-id payment-books-sync/razorpay-webhook-secrets --secret-string 'YOUR-SECRET'
    ```
 
-5. Open the email from AWS and confirm the alert subscription.
-6. In GitHub, under Settings, Secrets and variables, Actions, Variables, add `AWS_ROLE_ARN` and `API_URL` from the Terraform output.
-7. Merge to `main`, or re-run the last `ci` run on `main`.
+5. Save the Razorpay and Zoho credentials. The next section says where to find them. Keep the file out of the repository, and delete it afterwards.
 
-The service cannot start until step 7, because there is no image before the first release.
+   ```bash
+   aws secretsmanager put-secret-value --region ap-south-1 \
+     --secret-id payment-books-sync/api-credentials --secret-string file:///path/to/credentials.json
+   ```
 
-8. In Razorpay, set the webhook URL to the `api_url` output followed by `/webhooks/razorpay`.
+6. Open the email from AWS and confirm the alert subscription.
+7. In GitHub, under Settings, Secrets and variables, Actions, Variables, add `AWS_ROLE_ARN` and `API_URL` from the Terraform output.
+8. Merge to `main`, or re-run the last `ci` run on `main`.
+
+The service cannot start until step 8, because there is no image before the first release.
+
+9. In Razorpay, set the webhook URL to the `api_url` output followed by `/webhooks/razorpay`.
+
+## Razorpay and Zoho credentials
+
+`credentials.json` needs all of these:
+
+| Key | Where it comes from |
+|---|---|
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay dashboard, API keys |
+| `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET` | A Self Client in the [Zoho API console](https://api-console.zoho.in) |
+| `ZOHO_REFRESH_TOKEN` | See below |
+| `ZOHO_ORGANIZATION_ID` | Zoho Books, organisation profile |
+| `ZOHO_ACCOUNT_ID` | ID of the Zoho Books account that Razorpay money goes in and out of |
+
+In Zoho Books, add a text custom field to payments received, named "Razorpay payment ID", that does not allow duplicate values. The service relies on it to avoid double entries. Its API name should be `cf_razorpay_payment_id`; if not, set `ZOHO_PAYMENT_ID_FIELD`.
+
+For the refresh token, generate a code for the Self Client with the scopes `ZohoBooks.invoices.READ,ZohoBooks.customerpayments.READ,ZohoBooks.customerpayments.CREATE,ZohoBooks.customerpayments.UPDATE`. Exchange it before it expires, and keep the `refresh_token` from the reply:
+
+```bash
+curl https://accounts.zoho.in/oauth/v2/token -d grant_type=authorization_code \
+  -d client_id=YOUR-ID -d client_secret=YOUR-SECRET -d code=YOUR-CODE
+```
+
+These addresses are for Zoho accounts in India.
+
+## See and replay what is in review
+
+Until the review page exists, run the service once with `-review`, or with `-replay` and an ID. The answer appears in the logs.
+
+```bash
+aws ecs run-task --cluster payment-books-sync --launch-type FARGATE --task-definition payment-books-sync \
+  --network-configuration "$(aws ecs describe-services --cluster payment-books-sync --services payment-books-sync \
+      --query 'services[0].networkConfiguration' --output json)" \
+  --overrides '{"containerOverrides":[{"name":"app","command":["-replay","pay_EXAMPLE"]}]}'
+```
 
 ## Change the infrastructure
 
@@ -88,7 +129,7 @@ About $29 a month in Mumbai before tax, for 730 hours at [AWS list prices](https
 | One public IPv4 address | 3.65 |
 | Postgres, db.t4g.micro | 15.33 |
 | Database storage, 20 GB | 2.62 |
-| Two secrets | 0.80 |
+| Three secrets | 1.20 |
 | Service discovery, DNS zone, logs, alarms | About 1 |
 | SQS | Free at this volume |
 | API Gateway, per million requests | 1.05 |
