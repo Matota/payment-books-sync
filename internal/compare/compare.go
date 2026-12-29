@@ -92,6 +92,17 @@ func (c Comparison) compare(ctx context.Context, from, to time.Time) error {
 	}
 
 	missing := 0
+	// Report what was stored even if a later step fails, because the next try
+	// already knows these.
+	defer func() {
+		if missing == 0 {
+			return
+		}
+		c.Found()
+		// An error on purpose: it raises the alarm. The items are safe, but
+		// something is wrong with the webhooks.
+		c.Logger.Error("webhooks were missing, added by the nightly comparison", "count", missing)
+	}()
 	for _, group := range []struct {
 		eventType, kind string
 		records         map[string]razorpay.Record
@@ -100,22 +111,17 @@ func (c Comparison) compare(ctx context.Context, from, to time.Time) error {
 		{"refund.processed", "refund", processed},
 	} {
 		added, err := c.add(ctx, group.eventType, group.kind, group.records)
+		missing += added
 		if err != nil {
 			return err
 		}
-		missing += added
-	}
-	if missing > 0 {
-		c.Found()
-		// An error on purpose: it raises the alarm. The items are safe, but
-		// something is wrong with the webhooks.
-		c.Logger.Error("webhooks were missing, added by the nightly comparison", "count", missing)
 	}
 	c.Logger.Info("nightly comparison done", "payments", len(captured), "refunds", len(processed), "missing", missing)
 	return nil
 }
 
-// add stores an event for each record we do not know, as if Razorpay had sent it.
+// add stores an event for each record we do not know, as if Razorpay had sent
+// it, and returns how many it stored.
 func (c Comparison) add(ctx context.Context, eventType, kind string, records map[string]razorpay.Record) (int, error) {
 	ids := make([]string, 0, len(records))
 	for id := range records {
@@ -125,7 +131,7 @@ func (c Comparison) add(ctx context.Context, eventType, kind string, records map
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range unknown {
+	for stored, id := range unknown {
 		record := records[id]
 		body, err := json.Marshal(map[string]any{
 			"event":      eventType,
@@ -133,13 +139,13 @@ func (c Comparison) add(ctx context.Context, eventType, kind string, records map
 			"payload":    map[string]any{kind: map[string]any{"entity": record.Raw}},
 		})
 		if err != nil {
-			return 0, fmt.Errorf("build event: %w", err)
+			return stored, fmt.Errorf("build event: %w", err)
 		}
 		// The ID makes a second run harmless.
 		if _, err := c.Store.SaveEvent(ctx, store.Event{
 			ID: "nightly_" + id, Type: eventType, OccurredAt: record.CreatedAt, Payload: body,
 		}); err != nil {
-			return 0, err
+			return stored, err
 		}
 		c.Logger.Warn("webhook never arrived", "id", id)
 	}

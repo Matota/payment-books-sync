@@ -286,3 +286,25 @@ func TestNightlyComparisonAddsWhatNeverArrived(t *testing.T) {
 		t.Errorf("%d payments in the books, want %d", got, 1+lost)
 	}
 }
+
+func TestNightlyComparisonReportsPaymentsEvenIfRefundsFail(t *testing.T) {
+	system, fake := newBooks(t)
+	created := time.Now().Add(time.Hour).Unix()
+	fake.AddRecord("payment", map[string]any{"id": "pay_1", "amount": 100, "currency": "INR", "captured": true, "created_at": created})
+	fake.AddRecord("refund", map[string]any{"id": "rfnd_1", "payment_id": "pay_1", "amount": 100, "status": "processed", "created_at": created})
+	events, err := store.Open(t.Context(), system.settings.DatabaseURL)
+	must(t, err)
+	defer events.Close()
+	must(t, exec(t.Context(), system.db, "ALTER TABLE webhook_events ADD CHECK (event_type <> 'refund.processed')"))
+
+	found := 0
+	comparison := compare.Comparison{
+		Store: events, Razorpay: system.settings.Razorpay, Logger: slog.New(slog.DiscardHandler), Found: func() { found++ },
+	}
+	if _, err := comparison.IfDue(t.Context(), time.Now().Add(48*time.Hour).Truncate(24*time.Hour)); err == nil {
+		t.Fatal("the failed refund was not reported")
+	}
+	if found != 1 {
+		t.Errorf("the stored payment was reported %d times, want 1", found)
+	}
+}

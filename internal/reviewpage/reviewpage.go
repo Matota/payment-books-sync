@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Matota/payment-books-sync/internal/signin"
 	"github.com/Matota/payment-books-sync/internal/store"
@@ -65,11 +66,15 @@ func (p Page) Routes(mux *http.ServeMux) {
 	}
 	mux.Handle("POST /signout", sameSite.Handler(http.HandlerFunc(p.SignIn.Out)))
 	mux.Handle("POST /review/replay", sameSite.Handler(p.decide(func(r *http.Request, id, person string) error {
-		return p.Store.Replay(r.Context(), id, person)
+		if err := p.Store.Replay(r.Context(), id, person); err != nil {
+			return err
+		}
+		p.Replayed()
+		return nil
 	})))
 	mux.Handle("POST /review/by-hand", sameSite.Handler(p.decide(func(r *http.Request, id, person string) error {
 		note := strings.TrimSpace(r.PostFormValue("note"))
-		if note == "" || len(note) > maxNote {
+		if note == "" || utf8.RuneCountInString(note) > maxNote {
 			return errNote
 		}
 		return p.Store.FinishByHand(r.Context(), id, person, note)
@@ -131,14 +136,13 @@ func (p Page) decide(do func(r *http.Request, id, person string) error) http.Han
 		id := r.PostFormValue("id")
 		switch err := do(r, id, person.Email); {
 		case errors.Is(err, errNote):
-			signin.Message(w, http.StatusBadRequest, "Please write a short note about what you did in Zoho Books.")
+			signin.Message(w, http.StatusBadRequest, "Please write a note of up to 500 characters about what you did in Zoho Books.")
 		case errors.Is(err, store.ErrCannotDecide):
 			signin.Message(w, http.StatusConflict, "Somebody has already finished this item, or it does not exist.")
 		case err != nil:
 			p.Logger.Error("decision not saved", "id", id, "error", err)
 			signin.Message(w, http.StatusInternalServerError, "This could not be saved. Please try again.")
 		default:
-			p.Replayed()
 			http.Redirect(w, r, "/review", http.StatusSeeOther)
 		}
 	})

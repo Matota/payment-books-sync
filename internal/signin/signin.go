@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -49,8 +49,7 @@ type SignIn struct {
 	settings Settings
 	logger   *slog.Logger
 
-	mu       sync.Mutex
-	provider *oidc.Provider
+	provider atomic.Pointer[oidc.Provider] // empty until Google first answers
 }
 
 func New(settings Settings, logger *slog.Logger) *SignIn {
@@ -166,23 +165,23 @@ func (s *SignIn) email(ctx context.Context, started attempt, code string) (strin
 // google reads Google's addresses and keys on first use, so that the service
 // can start and record payments even if Google is down.
 func (s *SignIn) google(ctx context.Context) (*oauth2.Config, *oidc.Provider, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.provider == nil {
+	provider := s.provider.Load()
+	if provider == nil {
 		// The provider keeps its context for later key updates, so it must
 		// outlive this request.
-		client := &http.Client{Timeout: 10 * time.Second}
-		provider, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), client), s.settings.Issuer)
+		client := &http.Client{Timeout: 5 * time.Second}
+		var err error
+		provider, err = oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), client), s.settings.Issuer)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read sign-in settings: %w", err)
 		}
-		s.provider = provider
+		s.provider.Store(provider)
 	}
 	return &oauth2.Config{
 		ClientID: s.settings.ClientID, ClientSecret: s.settings.ClientSecret,
-		Endpoint: s.provider.Endpoint(), RedirectURL: s.settings.PublicURL + "/signin/callback",
+		Endpoint: provider.Endpoint(), RedirectURL: s.settings.PublicURL + "/signin/callback",
 		Scopes: []string{oidc.ScopeOpenID, "email"},
-	}, s.provider, nil
+	}, provider, nil
 }
 
 // sealed is what a cookie holds: readable, but not changeable without the key.
