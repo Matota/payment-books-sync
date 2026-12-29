@@ -89,6 +89,22 @@ In the [Google Cloud console](https://console.cloud.google.com/auth/clients), cr
 
 List who may open the page in `terraform.tfvars`, under `review_finance` and `review_viewers`. A change takes effect after `terraform apply` and the next release. Then the person's open session stops working too.
 
+## Alarms in Slack
+
+Alarms go to `alert_email`. To get them in Slack too:
+
+1. In the AWS console, open [Amazon Q Developer in chat applications](https://console.aws.amazon.com/chatbot/), choose Slack, and allow it to use your workspace. Terraform cannot do this step.
+2. Put `slack_team_id` and `slack_channel_id` in `terraform.tfvars`, and run `terraform apply`. The console shows the first. In Slack, the channel's details show the second.
+3. For a private channel, type `/invite @Amazon Q` in it.
+4. Send a test alarm, and check that it arrives in both places:
+
+   ```bash
+   aws cloudwatch set-alarm-state --region ap-south-1 --alarm-name payment-books-sync-dead-events \
+     --state-value ALARM --state-reason "Test"
+   ```
+
+What to do when a real one arrives is in the [runbook](runbook.md).
+
 ## See and replay what is in review
 
 Open the `api_url` output in a browser. If Google sign-in is not working, run the service once with `-review`, or with `-replay` and an ID. The answer appears in the logs.
@@ -123,6 +139,8 @@ aws ecs list-task-definitions --family-prefix payment-books-sync --sort DESC
 aws ecs update-service --cluster payment-books-sync --service payment-books-sync \
   --task-definition payment-books-sync:REVISION
 ```
+
+The database stays as it is, so the older version must work with the newer tables. The [runbook](runbook.md#roll-back) says how to check that.
 
 ## Logs
 

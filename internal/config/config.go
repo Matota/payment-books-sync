@@ -29,6 +29,8 @@ type Config struct {
 	Workers int
 	// RetryDelay is the wait after a first failure. Each further wait is four times longer.
 	RetryDelay time.Duration
+	// QueueWait is how long a worker waits at the queue. The service cannot stop sooner.
+	QueueWait time.Duration
 }
 
 // Port returns the port to listen on.
@@ -62,6 +64,7 @@ func Load() (Config, error) {
 		QueueURL:    required("QUEUE_URL"),
 		Workers:     3,
 		RetryDelay:  30 * time.Second,
+		QueueWait:   5 * time.Second,
 	}
 	config.WebhookSecrets = list("RAZORPAY_WEBHOOK_SECRETS")
 	if len(config.WebhookSecrets) == 0 {

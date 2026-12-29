@@ -2,7 +2,7 @@
 
 The full picture, with diagrams, is in the [system design](system-design.md).
 
-Status: draft for review, 29 December 2026. Everything below is built, except the Slack alert, and tested against stand-ins for Zoho Books, Razorpay and Google.
+Status: draft for review, 29 December 2026. Everything below is built, and tested against stand-ins for Zoho Books, Razorpay and Google.
 
 ## Problem
 
@@ -22,7 +22,7 @@ flowchart LR
     W -- store once --> D[(Postgres)]
     D --> S[Dispatcher and sweeper] --> Q[SQS]
     Q --> K[Worker] -- 30 calls a minute --> Z[Zoho Books]
-    Q -- after 5 attempts --> L[Dead-letter queue] --> N[Slack alert]
+    Q -- after 5 attempts --> L[Dead-letter queue] --> N[Email and Slack alert]
     K --> D
     J[Nightly comparison] --> D
     F[Finance staff] --> P[Review page] --> D

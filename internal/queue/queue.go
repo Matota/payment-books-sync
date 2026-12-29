@@ -68,12 +68,13 @@ type Message struct {
 	receipt string
 }
 
-// Receive waits up to 20 seconds for a message. It returns false if none came.
-func (q *Queue) Receive(ctx context.Context) (Message, bool, error) {
+// Receive waits this long for a message, in whole seconds up to 20. It returns
+// false if none came.
+func (q *Queue) Receive(ctx context.Context, wait time.Duration) (Message, bool, error) {
 	output, err := q.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 		QueueUrl:                    &q.url,
 		MaxNumberOfMessages:         1,
-		WaitTimeSeconds:             20,
+		WaitTimeSeconds:             int32(wait.Seconds()),
 		VisibilityTimeout:           int32(hold.Seconds()),
 		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameApproximateReceiveCount},
 	})

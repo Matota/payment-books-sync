@@ -32,6 +32,7 @@ func newBooks(t *testing.T) (*system, *fakeapis.Server) {
 	server := httptest.NewServer(fake.Handler())
 	t.Cleanup(server.Close)
 	system.settings.Workers = 3
+	system.settings.QueueWait = time.Second
 	system.settings.ZohoCallsPerMinute = 60_000 // the real limit would take half an hour
 	system.settings.Razorpay = razorpay.Client{URL: server.URL, KeyID: fakeapis.KeyID, KeySecret: fakeapis.KeySecret}
 	system.settings.Zoho = zoho.Settings{
@@ -407,12 +408,36 @@ func TestStoppingLeavesNoMessageHidden(t *testing.T) {
 			deliver(t, address, paymentEvent(round*20+number, 500))
 		}
 		stop()
-		output, err := system.sqs.GetQueueAttributes(t.Context(), &sqs.GetQueueAttributesInput{
-			QueueUrl: &system.settings.QueueURL, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameAll},
-		})
-		must(t, err)
-		if hidden := output.Attributes["ApproximateNumberOfMessagesNotVisible"]; hidden != "0" {
+		if hidden := system.hidden(t); hidden != "0" {
 			t.Fatalf("round %d: %s messages are hidden after the stop", round, hidden)
 		}
 	}
+}
+
+// A request that was left behind at SQS can still take a message, which is then
+// hidden for two minutes. The rollback drill found this.
+func TestPaymentRightAfterARestartIsNotDelayed(t *testing.T) {
+	system, fake := newBooks(t)
+	fake.AddInvoice("INV-1", "order_1", 500_00)
+	system.settings.QueueWait = 3 * time.Second
+	_, stop := start(t, system.settings)
+	time.Sleep(300 * time.Millisecond) // the workers now wait for messages
+	stop()
+
+	system.settings.Workers = 0 // a message cannot reach the right place by luck
+	address, _ := start(t, system.settings)
+	deliver(t, address, paymentEvent(1, 500))
+	time.Sleep(time.Second)
+	if hidden := system.hidden(t); hidden != "0" {
+		t.Errorf("%s messages were taken by the stopped service", hidden)
+	}
+}
+
+func (s *system) hidden(t *testing.T) string {
+	t.Helper()
+	output, err := s.sqs.GetQueueAttributes(t.Context(), &sqs.GetQueueAttributesInput{
+		QueueUrl: &s.settings.QueueURL, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameAll},
+	})
+	must(t, err)
+	return output.Attributes["ApproximateNumberOfMessagesNotVisible"]
 }

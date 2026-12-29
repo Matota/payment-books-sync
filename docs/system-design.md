@@ -2,7 +2,7 @@
 
 How the whole system fits together, as built by 29 December 2026. The [design](design.md) is the short version: the problem, the main choices and why. This document adds the detail an engineer needs to change, run or question it.
 
-Everything here is in the code unless it is marked **planned**. It has been tested against stand-ins for Zoho Books, Razorpay and Google sign-in, and not yet deployed to AWS.
+Everything here is in the code. It has been tested against stand-ins for Zoho Books, Razorpay and Google sign-in, and not yet deployed to AWS.
 
 1. [Requirements](#1-requirements)
 2. [Context](#2-context)
@@ -215,7 +215,7 @@ stateDiagram-v2
 | The refund came before its payment | Same retries, logged as a warning |
 | Zoho limits our calls | All calls pause for a minute, then twice as long each time, up to an hour. No attempt is used |
 | Zoho refuses the request as invalid | Review, with Zoho's message |
-| The service stops during the work | The message goes back to the queue at once |
+| The service stops during the work | The message goes back to the queue at once. Stopping takes up to about five seconds, because requests to the queue must finish |
 | The service is killed | SQS shows the message again after 2 minutes |
 
 ## 7. Data
@@ -316,7 +316,7 @@ flowchart TB
         ECR[ECR images]
         SM[Secrets Manager]
         SQS[[SQS queues]]
-        CW[CloudWatch logs and alarms] --> SNS[SNS email]
+        CW[CloudWatch logs and alarms] --> SNS[Email and Slack]
         subgraph VPC
             subgraph Pub[Public subnets, two zones]
                 VL[VPC link]
@@ -370,13 +370,13 @@ The task has a public address, because a NAT gateway costs more than the rest of
 | SQS | Stored, and queued when it returns | Alarm on logged errors |
 | Zoho, for under 40 minutes | Late | Alarm on logged errors |
 | Zoho, for longer | In the dead-letter queue | Alarm on that queue |
-| Zoho or webhook credentials | Retried, or refused with 401 | Logged errors for Zoho. **Planned** for refused webhooks |
+| Zoho or webhook credentials | Retried, or refused with 401 | Alarm on logged errors for Zoho, and on refused webhooks |
 | Razorpay never sends an event | Added the next night | Alarm on logged errors |
 | Google sign-in | Not affected. Only the review page is closed, and the command line still works | Somebody who cannot sign in |
 
 Logs are JSON, one line per request and per decision, with the event ID and the payment ID. To follow one payment, search for its ID.
 
-Alarms go to email. **Planned:** Slack, a runbook and a rollback drill.
+Alarms go to email, and to Slack if a channel is set. Each links to its part of the [runbook](runbook.md). A fifth alarm goes off when an event has waited for more than an hour.
 
 ## 13. Growing
 
@@ -396,6 +396,6 @@ Not worth it today: Kafka, Kubernetes, or splitting into services. One small pro
 - **One task and one database, without a standby.** If either fails, Razorpay's retries cover the time until it is back.
 - **The nightly comparison trusts Zoho Books.** It finds events that never arrived, not entries that were changed or deleted later.
 - **Backups go back one day.** Damage noticed later than that means rebuilding from Razorpay.
-- **Replaying an item does not remove its old message** from the dead-letter queue, so the alarm stays on until someone clears it.
+- **"Try again" on the page does not remove the old message** from the dead-letter queue, so the alarm stays on. The runbook moves the messages back instead, which clears it.
 - **Events are kept forever**, with customer details. A real customer needs a retention period.
 - **Only INR**, one invoice for each payment, and exact amounts.

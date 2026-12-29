@@ -24,6 +24,7 @@ type Worker struct {
 	Books      Books
 	Logger     *slog.Logger
 	RetryDelay time.Duration
+	QueueWait  time.Duration
 }
 
 // Run handles events, count at a time, until ctx is cancelled.
@@ -91,18 +92,13 @@ func (w *Worker) next(ctx context.Context) error {
 	return w.Queue.Retry(replyCtx, message, delay)
 }
 
-// receive lets a request that is under way finish when the service stops.
-// Cutting it off could lose a message that SQS is just handing over, and SQS
-// would then hide it for two minutes.
+// receive always lets the request finish, even if the service is stopping. SQS
+// may still hand a message to a request that we cut off, and would then hide it
+// from everybody for two minutes.
 func (w *Worker) receive(ctx context.Context) (queue.Message, bool, error) {
-	receiveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.QueueWait+10*time.Second)
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() {
-		sleep(receiveCtx, time.Second)
-		cancel()
-	})
-	defer stop()
-	return w.Queue.Receive(receiveCtx)
+	return w.Queue.Receive(ctx, w.QueueWait)
 }
 
 // Backoff returns how long to wait after a failed attempt: with 30 seconds, it
