@@ -26,6 +26,12 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.app.id}"
 }
 
+resource "aws_apigatewayv2_route" "razorpay" {
+  api_id    = aws_apigatewayv2_api.main.id
+  route_key = "POST /webhooks/razorpay"
+  target    = "integrations/${aws_apigatewayv2_integration.app.id}"
+}
+
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.main.id
   name        = "$default"

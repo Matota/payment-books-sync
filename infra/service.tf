@@ -43,7 +43,29 @@ resource "aws_iam_role_policy_attachment" "execution" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# Used by the service itself. It has no permissions yet.
+# Its value is set by hand, so it never reaches Terraform or Git. See docs/deploy.md.
+resource "aws_secretsmanager_secret" "webhook_secrets" {
+  name                    = "${local.name}/razorpay-webhook-secrets"
+  recovery_window_in_days = 7
+}
+
+data "aws_iam_policy_document" "read_secrets" {
+  statement {
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      aws_secretsmanager_secret.database_url.arn,
+      aws_secretsmanager_secret.webhook_secrets.arn,
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "read_secrets" {
+  name   = "read-secrets"
+  role   = aws_iam_role.execution.id
+  policy = data.aws_iam_policy_document.read_secrets.json
+}
+
+# Used by the service itself.
 resource "aws_iam_role" "task" {
   name               = "${local.name}-task"
   assume_role_policy = data.aws_iam_policy_document.assume_ecs.json
@@ -74,7 +96,14 @@ resource "aws_ecs_task_definition" "app" {
     readonlyRootFilesystem = true
     stopTimeout            = 30
     portMappings           = [{ containerPort = local.port }]
-    environment            = [{ name = "PORT", value = tostring(local.port) }]
+    environment = [
+      { name = "PORT", value = tostring(local.port) },
+      { name = "QUEUE_URL", value = aws_sqs_queue.events.url },
+    ]
+    secrets = [
+      { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn },
+      { name = "RAZORPAY_WEBHOOK_SECRETS", valueFrom = aws_secretsmanager_secret.webhook_secrets.arn },
+    ]
     healthCheck = {
       command     = ["CMD", "/server", "-healthcheck"]
       interval    = 15

@@ -11,7 +11,7 @@ variable "alert_email" {
 
 variable "monthly_budget_usd" {
   type    = number
-  default = 30
+  default = 40
 }
 
 variable "github_owner" {
