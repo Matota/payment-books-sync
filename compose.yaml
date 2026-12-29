@@ -17,6 +17,13 @@ services:
       ZOHO_REFRESH_TOKEN: ${ZOHO_REFRESH_TOKEN:-local-refresh-token}
       ZOHO_ORGANIZATION_ID: ${ZOHO_ORGANIZATION_ID:-60000000001}
       ZOHO_ACCOUNT_ID: ${ZOHO_ACCOUNT_ID:-acc_razorpay}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      SESSION_KEY: ${SESSION_KEY:-local-session-key-that-is-long-enough}
+      GOOGLE_ISSUER: ${GOOGLE_ISSUER:-http://fakeapis:9000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-google-client}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-local-google-secret}
+      REVIEW_FINANCE: ${REVIEW_FINANCE:-finance@example.com}
+      REVIEW_VIEWERS: ${REVIEW_VIEWERS:-viewer@example.com}
       AWS_ENDPOINT_URL_SQS: http://queue:9324
       AWS_REGION: ap-south-1
       AWS_ACCESS_KEY_ID: local
@@ -26,7 +33,7 @@ services:
       queue: { condition: service_healthy }
       fakeapis: { condition: service_started }
 
-  # Stands in for Zoho Books and Razorpay. http://localhost:9000 shows what was recorded.
+  # Stands in for Zoho Books, Razorpay and Google sign-in. http://localhost:9000 shows what was recorded.
   fakeapis:
     image: golang:1.27-alpine
     command: ["go", "run", "./cmd/fakeapis"]

@@ -174,7 +174,10 @@ func (b Books) refund(ctx context.Context, event store.Event, refund razorpay.Re
 	}
 	switch {
 	case found && payment.Status == store.Review:
-		review(entry, "Its payment "+refund.PaymentID+" is in review. Finish that first, then replay this.")
+		review(entry, "Its payment "+refund.PaymentID+" is in review. Finish that first, then try this again.")
+		return nil
+	case found && payment.Status == store.ByHand:
+		review(entry, "Its payment "+refund.PaymentID+" was finished by hand. Record this refund by hand too.")
 		return nil
 	case !found || payment.Status != store.Recorded:
 		return errTooEarly
@@ -208,7 +211,7 @@ func (b Books) recordRefund(ctx context.Context, event store.Event, refund razor
 		// Whether to reopen the invoice or issue a credit note affects tax, so
 		// it is not ours to decide.
 		review(entry, fmt.Sprintf("Refund of INR %s, but only %s of the payment is not applied to an invoice. "+
-			"Clear the applied amount in Zoho Books and replay this, or issue a credit note by hand.", amount, unapplied))
+			"Clear the applied amount in Zoho Books and try this again, or issue a credit note by hand.", amount, unapplied))
 		return nil
 	}
 	if err := b.Zoho.RecordRefund(ctx, zoho.Refund{

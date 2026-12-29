@@ -1,1 +1,3 @@
 alert_email = "you@example.com"
+review_finance = ["finance@example.com"]
+review_viewers = []

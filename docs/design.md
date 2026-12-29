@@ -2,7 +2,7 @@
 
 The full picture, with diagrams, is in the [system design](system-design.md).
 
-Status: draft for review, 29 December 2026. Steps 1 to 4 below are built, and tested against a stand-in for Zoho Books.
+Status: draft for review, 29 December 2026. Everything below is built, except the Slack alert, and tested against stand-ins for Zoho Books, Razorpay and Google.
 
 ## Problem
 
@@ -32,7 +32,7 @@ flowchart LR
 2. **Queue.** Send the event ID to SQS as soon as it is stored. Every five seconds, a sweep sends any that were stored but never queued, so a crash or a queue outage loses nothing. Customer details stay in the database.
 3. **Match.** Look up the order in Razorpay, because the event has only its ID, and find the invoice whose number is in the order receipt. No match, or a different amount, goes to the review list.
 4. **Write.** Create the payment in Zoho Books, keyed by the Razorpay payment ID.
-5. **Compare.** Each night, list what is in one system and not the other. This also catches events that never arrived.
+5. **Compare.** Each night, ask Razorpay for the payments and refunds of the last week, and process any whose event never arrived. It does not yet look for entries that finance changed or deleted in Zoho Books.
 
 ## Limits that shape the design
 
@@ -56,11 +56,11 @@ Both keys come from the signed body. This closes a gap in step 1: the signature 
 
 The test sends 500 events, 100 of them repeats and half of those under a new event ID. Meanwhile about one write in five loses its reply, other calls fail, and the service restarts. All 400 payments end up in the books once.
 
-**What is left.** If a refund request is still in progress at Zoho when the retry looks for it, it could be written twice. The first retry waits 30 seconds, and the nightly comparison should catch the rest.
+**What is left.** If a refund request is still in progress at Zoho when the retry looks for it, it could be written twice. The first retry waits 30 seconds, which makes that unlikely. Nothing detects it afterwards.
 
 ## Refunds
 
-Zoho Books only refunds money that is [not applied to an invoice](https://www.zoho.com/us/books/kb/payments/invoice-refund.html), and we apply every payment in full. So a refund goes to review first. Finance either clears the applied amount and replays it, or issues a credit note by hand. We do not choose for them, because the choice affects tax.
+Zoho Books only refunds money that is [not applied to an invoice](https://www.zoho.com/us/books/kb/payments/invoice-refund.html), and we apply every payment in full. So a refund goes to review first. Finance either clears the applied amount and replays it, or issues a credit note and marks the refund as done by hand. We do not choose for them, because the choice affects tax.
 
 ## Choices
 
@@ -78,7 +78,7 @@ Zoho Books only refunds money that is [not applied to an invoice](https://www.zo
 - Razorpay and Zoho secrets live in Secrets Manager, never in code or logs.
 - Request logs leave out bodies, headers and query strings, because webhooks carry customer details.
 - GitHub signs in to AWS with a short-lived token that works only from `main`.
-- The review page will use Google sign-in. Viewers can read, and finance staff can replay.
+- The review page uses Google sign-in and a fixed list of people. Viewers can look, and finance staff can decide. Every decision is kept with a name and a time.
 
 ## When it breaks
 

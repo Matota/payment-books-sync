@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,9 +84,43 @@ type Server struct {
 	calls    []time.Time
 	nextID   int
 	tokens   int
+	records  map[string][]map[string]any
 }
 
-func New() *Server { return &Server{orders: map[string]string{}} }
+func New() *Server {
+	return &Server{orders: map[string]string{}, records: map[string][]map[string]any{}}
+}
+
+// AddRecord makes Razorpay list a payment or refund, without sending an event.
+func (s *Server) AddRecord(kind string, record map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records[kind] = append(s.records[kind], record)
+}
+
+func (s *Server) list(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if id, secret, _ := r.BasicAuth(); id != KeyID || secret != KeySecret {
+			reply(w, 401, map[string]any{"error": map[string]string{"description": "The api key provided is invalid"}})
+			return
+		}
+		number := func(name string) int64 {
+			value, _ := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+			return value
+		}
+		found := []map[string]any{}
+		for _, record := range s.records[kind] {
+			if at := record["created_at"].(int64); at >= number("from") && at <= number("to") {
+				found = append(found, record)
+			}
+		}
+		first := min(int(number("skip")), len(found))
+		last := min(first+int(min(number("count"), 100)), len(found))
+		reply(w, 200, map[string]any{"entity": "collection", "count": last - first, "items": found[first:last]})
+	}
+}
 
 // AddInvoice adds an unpaid invoice and the Razorpay order that names it.
 func (s *Server) AddInvoice(number, orderID string, total zoho.Paise) {
@@ -129,6 +164,8 @@ func (s *Server) EndToken() {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/orders/{id}", s.order)
+	mux.HandleFunc("GET /v1/payments", s.list("payment"))
+	mux.HandleFunc("GET /v1/refunds", s.list("refund"))
 	mux.HandleFunc("POST /oauth/v2/token", s.signIn)
 	mux.HandleFunc("GET /books/v3/invoices", s.zoho(s.findInvoices))
 	mux.HandleFunc("PUT /books/v3/customerpayments", s.zoho(s.upsertPayment))
