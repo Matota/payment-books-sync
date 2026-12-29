@@ -10,6 +10,8 @@ An online brand collects through Razorpay and keeps its accounts in Zoho Books. 
 
 - [Design](docs/design.md): how it will work, and why
 - [System design](docs/system-design.md): the whole system in detail, with diagrams
+- [Runbook](docs/runbook.md): what to do when an alarm goes off
+- [Demo](docs/demo.md): five minutes, on your own machine
 - [Deploy](docs/deploy.md): first-time AWS setup, releases, rollback and cost
 
 ## Run it

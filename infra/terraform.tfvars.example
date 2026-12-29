@@ -1,3 +1,7 @@
-alert_email = "you@example.com"
+alert_email    = "you@example.com"
 review_finance = ["finance@example.com"]
 review_viewers = []
+
+# Leave these out to get alarms by email only.
+# slack_team_id    = "T0123ABCD"
+# slack_channel_id = "C0123ABCD"

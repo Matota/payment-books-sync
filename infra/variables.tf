@@ -9,6 +9,18 @@ variable "alert_email" {
   description = "Receives cost and error alerts. AWS sends a confirmation link first."
 }
 
+variable "slack_team_id" {
+  type        = string
+  default     = ""
+  description = "Slack workspace ID, such as T0123ABCD. Leave empty to get alarms by email only."
+}
+
+variable "slack_channel_id" {
+  type        = string
+  default     = ""
+  description = "Slack channel ID, such as C0123ABCD."
+}
+
 variable "review_finance" {
   type        = list(string)
   default     = []

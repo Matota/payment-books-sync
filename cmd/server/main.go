@@ -93,7 +93,7 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, settin
 	dispatcher := outbox.New(events, jobs, logger, queue.MaxBatch, sweepInterval)
 	limiter := events.Limiter(settings.ZohoCallsPerMinute)
 	books := &worker.Worker{
-		Queue: jobs, Limiter: limiter, Logger: logger, RetryDelay: settings.RetryDelay,
+		Queue: jobs, Limiter: limiter, Logger: logger, RetryDelay: settings.RetryDelay, QueueWait: settings.QueueWait,
 		Books: worker.Books{Store: events, Razorpay: settings.Razorpay, Zoho: zoho.New(settings.Zoho, limiter), Logger: logger},
 	}
 	backgroundCtx, stopBackground := context.WithCancel(context.Background())
