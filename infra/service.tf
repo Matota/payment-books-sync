@@ -49,7 +49,7 @@ resource "aws_secretsmanager_secret" "webhook_secrets" {
   recovery_window_in_days = 7
 }
 
-# Holds JSON with the Razorpay and Zoho credentials. Also set by hand.
+# Holds JSON with the Razorpay, Zoho and Google credentials. Also set by hand.
 resource "aws_secretsmanager_secret" "api_credentials" {
   name                    = "${local.name}/api-credentials"
   recovery_window_in_days = 7
@@ -106,6 +106,9 @@ resource "aws_ecs_task_definition" "app" {
     environment = [
       { name = "PORT", value = tostring(local.port) },
       { name = "QUEUE_URL", value = aws_sqs_queue.events.url },
+      { name = "PUBLIC_URL", value = aws_apigatewayv2_api.main.api_endpoint },
+      { name = "REVIEW_FINANCE", value = join(",", var.review_finance) },
+      { name = "REVIEW_VIEWERS", value = join(",", var.review_viewers) },
     ]
     secrets = concat([
       { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.database_url.arn },
@@ -114,6 +117,7 @@ resource "aws_ecs_task_definition" "app" {
       for name in [
         "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET",
         "ZOHO_REFRESH_TOKEN", "ZOHO_ORGANIZATION_ID", "ZOHO_ACCOUNT_ID",
+        "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "SESSION_KEY",
       ] : { name = name, valueFrom = "${aws_secretsmanager_secret.api_credentials.arn}:${name}::" }
     ])
     healthCheck = {

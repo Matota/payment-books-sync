@@ -40,7 +40,7 @@ You need an AWS account, the AWS CLI signed in to it, and Terraform 1.17 or late
      --secret-id payment-books-sync/razorpay-webhook-secrets --secret-string 'YOUR-SECRET'
    ```
 
-5. Save the Razorpay and Zoho credentials. The next section says where to find them. Keep the file out of the repository, and delete it afterwards.
+5. Save the Razorpay, Zoho and Google credentials. The next two sections say where to find them. Keep the file out of the repository, and delete it afterwards.
 
    ```bash
    aws secretsmanager put-secret-value --region ap-south-1 \
@@ -57,7 +57,7 @@ The service cannot start until step 8, because there is no image before the firs
 
 ## Razorpay and Zoho credentials
 
-`credentials.json` needs all of these:
+`credentials.json` needs all of these, and the three in [Google sign-in](#google-sign-in):
 
 | Key | Where it comes from |
 |---|---|
@@ -78,9 +78,20 @@ curl https://accounts.zoho.in/oauth/v2/token -d grant_type=authorization_code \
 
 These addresses are for Zoho accounts in India.
 
+## Google sign-in
+
+In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type "Web application". Its authorised redirect URI is the `api_url` output followed by `/signin/callback`. Then add these to `credentials.json`:
+
+| Key | Where it comes from |
+|---|---|
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The OAuth client |
+| `SESSION_KEY` | Made up: `openssl rand -base64 48` |
+
+List who may open the page in `terraform.tfvars`, under `review_finance` and `review_viewers`. A change takes effect after `terraform apply` and the next release. Then the person's open session stops working too.
+
 ## See and replay what is in review
 
-Until the review page exists, run the service once with `-review`, or with `-replay` and an ID. The answer appears in the logs.
+Open the `api_url` output in a browser. If Google sign-in is not working, run the service once with `-review`, or with `-replay` and an ID. The answer appears in the logs.
 
 ```bash
 aws ecs run-task --cluster payment-books-sync --launch-type FARGATE --task-definition payment-books-sync \

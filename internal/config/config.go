@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Matota/payment-books-sync/internal/razorpay"
+	"github.com/Matota/payment-books-sync/internal/signin"
 	"github.com/Matota/payment-books-sync/internal/zoho"
 )
 
@@ -22,6 +23,7 @@ type Config struct {
 
 	Razorpay           razorpay.Client
 	Zoho               zoho.Settings
+	SignIn             signin.Settings
 	ZohoCallsPerMinute int
 	// Workers is how many events are handled at once. Zoho's free plan allows five calls at a time.
 	Workers int
@@ -61,11 +63,7 @@ func Load() (Config, error) {
 		Workers:     3,
 		RetryDelay:  30 * time.Second,
 	}
-	for secret := range strings.SplitSeq(os.Getenv("RAZORPAY_WEBHOOK_SECRETS"), ",") {
-		if secret = strings.TrimSpace(secret); secret != "" {
-			config.WebhookSecrets = append(config.WebhookSecrets, secret)
-		}
-	}
+	config.WebhookSecrets = list("RAZORPAY_WEBHOOK_SECRETS")
 	if len(config.WebhookSecrets) == 0 {
 		problems = append(problems, errors.New("RAZORPAY_WEBHOOK_SECRETS is not set"))
 	}
@@ -84,6 +82,18 @@ func Load() (Config, error) {
 		AccountID:      required("ZOHO_ACCOUNT_ID"),
 		PaymentIDField: optional("ZOHO_PAYMENT_ID_FIELD", "cf_razorpay_payment_id"),
 	}
+	config.SignIn = signin.Settings{
+		Issuer:       optional("GOOGLE_ISSUER", "https://accounts.google.com"),
+		ClientID:     required("GOOGLE_CLIENT_ID"),
+		ClientSecret: required("GOOGLE_CLIENT_SECRET"),
+		PublicURL:    strings.TrimSuffix(required("PUBLIC_URL"), "/"),
+		SessionKey:   required("SESSION_KEY"),
+		Viewers:      list("REVIEW_VIEWERS"),
+		Finance:      list("REVIEW_FINANCE"),
+	}
+	if key := config.SignIn.SessionKey; key != "" && len(key) < 32 {
+		problems = append(problems, errors.New("SESSION_KEY is shorter than 32 characters"))
+	}
 	// A little under Zoho's 30, because network delays can bunch calls together.
 	calls, err := strconv.Atoi(optional("ZOHO_CALLS_PER_MINUTE", "28"))
 	if err != nil || calls < 1 {
@@ -91,4 +101,15 @@ func Load() (Config, error) {
 	}
 	config.ZohoCallsPerMinute = calls
 	return config, errors.Join(problems...)
+}
+
+// list reads values separated by commas.
+func list(name string) []string {
+	var values []string
+	for value := range strings.SplitSeq(os.Getenv(name), ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }

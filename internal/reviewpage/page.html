@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payment review</title>
+<style nonce="{{.Nonce}}">
+:root { color-scheme: light dark; --line: light-dark(#d8dde3, #3a424c); --soft: light-dark(#5b6672, #a3adb8); --accent: light-dark(#0b5cad, #7db7f5); --card: light-dark(#fff, #1b2027); }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 60rem; padding: 1.5rem 1rem 4rem; font: 1rem/1.5 system-ui, sans-serif; background: light-dark(#f5f7f9, #12161b); }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: .9rem 1rem; margin-bottom: .6rem; }
+.top { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: baseline; }
+.amount { font-weight: 600; font-variant-numeric: tabular-nums; }
+.id, .soft { color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
+.when { margin-left: auto; }
+p { margin: .35rem 0; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: flex-start; margin-top: .6rem; }
+button, .button { font: inherit; padding: .45rem .9rem; border-radius: .4rem; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; text-decoration: none; display: inline-block; }
+button.main, .button { background: var(--accent); color: light-dark(#fff, #10151b); }
+summary { color: var(--accent); cursor: pointer; padding: .45rem 0; }
+details form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+label { display: block; font-size: .9rem; }
+input { font: inherit; display: block; width: 22rem; max-width: 100%; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .4rem; background: transparent; color: inherit; }
+header form { display: flex; align-items: center; gap: .75rem; }
+</style>
+</head>
+<body>
+<header>
+<h1>Payment review</h1>
+{{with .Person}}<form method="post" action="/signout"><span class="soft">{{.Email}}{{if not .CanDecide}} (view only){{end}}</span><button>Sign out</button></form>{{end}}
+</header>
+{{if not .Person}}
+<p>Payments and refunds that could not be recorded in Zoho Books.</p>
+<p><a class="button" href="/signin">Sign in with Google</a></p>
+{{else}}
+{{$decide := .Person.CanDecide}}
+<h2>Needs a decision ({{len .Review}}{{if eq (len .Review) .Max}} or more{{end}})</h2>
+{{if .Review}}<ul>
+{{range .Review}}<li>
+<div class="top"><span>{{kind .RazorpayID}}</span><span class="amount">{{rupees .Amount}}</span><span class="id">{{.RazorpayID}}</span><span class="soft when">{{when .UpdatedAt}}</span></div>
+<p>{{.Reason}}</p>
+{{if $decide}}<div class="actions">
+<form method="post" action="/review/replay"><input type="hidden" name="id" value="{{.RazorpayID}}"><button class="main">Try again</button></form>
+<details><summary>Done by hand</summary>
+<form method="post" action="/review/by-hand"><input type="hidden" name="id" value="{{.RazorpayID}}">
+<label>What did you do in Zoho Books?<input name="note" required maxlength="120" placeholder="Issued credit note CN-12"></label><button>Save</button></form>
+</details>
+</div>{{end}}
+</li>{{end}}
+</ul>{{else}}<p class="soft">Nothing needs a decision.</p>{{end}}
+
+{{if .Waiting}}<h2>Still trying ({{len .Waiting}}{{if eq (len .Waiting) .Max}} or more{{end}})</h2>
+<ul>
+{{range .Waiting}}<li>
+<div class="top"><span>{{kind .RazorpayID}}</span><span class="amount">{{rupees .Amount}}</span><span class="id">{{.RazorpayID}}</span><span class="soft when">{{when .UpdatedAt}}</span></div>
+{{with .Reason}}<p class="soft">Last problem: {{.}}</p>{{end}}
+{{if $decide}}<div class="actions"><form method="post" action="/review/replay"><input type="hidden" name="id" value="{{.RazorpayID}}"><button>Try again now</button></form></div>{{end}}
+</li>{{end}}
+</ul>{{end}}
+
+{{if .Decisions}}<h2>Latest decisions</h2>
+<ul>
+{{range .Decisions}}<li>
+<div class="top"><span>{{if eq .Action "replay"}}Tried again{{else}}Done by hand{{end}}</span><span class="id">{{.RazorpayID}}</span><span class="soft when">{{when .DecidedAt}}</span></div>
+<p class="soft">{{.Person}}{{with .Note}}: {{.}}{{end}}</p>
+</li>{{end}}
+</ul>{{end}}
+{{end}}
+</body>
+</html>

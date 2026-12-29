@@ -1,8 +1,8 @@
 # System design: payment-to-books sync
 
-How the whole system fits together, as built on 29 December 2026. The [design](design.md) is the short version: the problem, the main choices and why. This document adds the detail an engineer needs to change, run or question it.
+How the whole system fits together, as built by 29 December 2026. The [design](design.md) is the short version: the problem, the main choices and why. This document adds the detail an engineer needs to change, run or question it.
 
-Everything here is in the code unless it is marked **planned**. It has been tested against a stand-in for Zoho Books and Razorpay, and not yet deployed to AWS.
+Everything here is in the code unless it is marked **planned**. It has been tested against stand-ins for Zoho Books, Razorpay and Google sign-in, and not yet deployed to AWS.
 
 1. [Requirements](#1-requirements)
 2. [Context](#2-context)
@@ -26,7 +26,8 @@ Everything here is in the code unless it is marked **planned**. It has been test
 - record each captured Razorpay payment in Zoho Books once, applied to the right invoice
 - record each processed refund once, or ask a person
 - put everything it cannot match in a review list, with a reason
-- let a person replay an item after fixing the cause
+- let a person replay an item after fixing the cause, or mark it as done by hand
+- find payments and refunds whose webhook never arrived
 
 **Qualities, most important first**
 
@@ -46,7 +47,8 @@ Speed is deliberately low on the list. That is what allows a queue, one shared r
 flowchart LR
     Buyer([Buyer]) -- pays --> Razorpay
     Razorpay -- signed webhooks --> Sync[Payment-to-books sync]
-    Sync -- reads orders --> Razorpay
+    Sync -- reads orders,<br/>lists payments and refunds --> Razorpay
+    Sync -- asks who somebody is --> Google
     Sync -- finds invoices,<br/>writes payments and refunds --> Zoho[Zoho Books]
     Finance([Finance staff]) -- fixes invoices --> Zoho
     Finance -- reviews and replays --> Sync
@@ -68,17 +70,23 @@ One Go program does everything. Its parts share a database and a queue, not memo
 flowchart TB
     RZ[Razorpay]
     ZB[Zoho Books]
-    GW[API Gateway<br/>HTTPS, two routes, 50 requests a second]
+    GW[API Gateway<br/>HTTPS, nine routes, 50 requests a second]
     subgraph Task[Fargate task: one Go program]
         RC[Receiver<br/>checks, stores, replies]
         DP[Dispatcher<br/>one, sends to the queue]
         WK[Workers<br/>three, match and write]
         RL[Rate limiter<br/>28 calls a minute]
+        RP[Review page<br/>sign-in, decisions]
+        NC[Nightly comparison<br/>finds lost events]
     end
     PG[(Postgres)]
     Q[[SQS queue]]
     DLQ[[Dead-letter queue]]
     RZ -- webhook --> GW --> RC
+    FS([Finance staff]) --> GW --> RP
+    RP <-- entries, decisions --> PG
+    NC -- lists of the last week --> RZ
+    NC -- missing events --> PG
     RC -- event --> PG
     RC -. wakes .-> DP
     PG -- events not queued --> DP
@@ -98,7 +106,9 @@ flowchart TB
 | Workers | Decide what each event means and record it | [`internal/worker`](../internal/worker/books.go) |
 | Rate limiter | Give each Zoho call a time slot, shared by all copies of the service | [`internal/store/limit.go`](../internal/store/limit.go) |
 | Zoho client | Sign in, call, and sort errors into "retry" and "refused" | [`internal/zoho`](../internal/zoho/client.go) |
-| Stand-ins | Imitate Zoho Books and Razorpay, including lost replies and limits | [`internal/fakeapis`](../internal/fakeapis/fakeapis.go) |
+| Review page | Show what is not in the books, take decisions, and record who made them | [`internal/reviewpage`](../internal/reviewpage/reviewpage.go), [`internal/signin`](../internal/signin/signin.go) |
+| Nightly comparison | Find events that never arrived | [`internal/compare`](../internal/compare/compare.go) |
+| Stand-ins | Imitate Zoho Books, Razorpay and Google sign-in, including lost replies and limits | [`internal/fakeapis`](../internal/fakeapis/fakeapis.go) |
 
 **Why store first and queue second?** Saving to Postgres and sending to SQS cannot be one transaction. If we queued first, a crash could leave a message about an event we never saved. If we stored and then relied on one send, a crash in between would lose the event. So Postgres is the truth, and the dispatcher keeps sending until each event is marked as queued. This is known as the outbox pattern.
 
@@ -152,6 +162,17 @@ sequenceDiagram
     W->>P: mark as recorded
 ```
 
+### When the webhook never comes
+
+After 2 in the morning in India, one copy of the service asks Razorpay for the payments and refunds of the last seven days. For each one it has no event for, it stores an event itself, in the same format. From there the normal path applies, so matching, retries and review need no second version.
+
+- It looks back only to the day the service was installed. People handled older payments, and recording those again would double them.
+- It skips the last hour, because those events may still be on their way.
+- If it fails, it tries again every ten minutes. If the service was off at night, it runs at the next start.
+- Finding anything raises an alarm. The payments are safe, but the webhook needs attention.
+
+It does not compare amounts, or look for entries that somebody deleted in Zoho Books.
+
 ## 5. Refunds
 
 ```mermaid
@@ -160,7 +181,7 @@ flowchart TD
     B -- no --> I[Ignore: the books<br/>never had the money]
     B -- yes --> C{State of<br/>the payment?}
     C -- waiting or unknown --> T[Try again later]
-    C -- in review --> V[Review]
+    C -- in review, or<br/>done by hand --> V[Review]
     C -- recorded --> D{Refund ID already<br/>in Zoho Books?}
     D -- yes --> OK[Recorded]
     D -- no --> E{Enough of the payment<br/>not applied to an invoice?}
@@ -168,7 +189,7 @@ flowchart TD
     E -- yes --> F[Write the refund] --> OK
 ```
 
-Payments are applied in full, so a first refund normally ends in review. Finance then clears the applied amount and replays it, or issues a credit note by hand. The choice affects tax, so the system does not make it.
+Payments are applied in full, so a first refund normally ends in review. Finance then clears the applied amount and replays it, or issues a credit note and marks the refund as done by hand. The choice affects tax, so the system does not make it.
 
 ## 6. States and retries
 
@@ -181,10 +202,12 @@ stateDiagram-v2
     waiting --> recorded: Zoho confirms
     waiting --> review: no match, or Zoho refuses
     review --> waiting: a person replays it
+    review --> by_hand: a person solved it in Zoho Books
     recorded --> [*]
+    by_hand --> [*]
 ```
 
-`recorded` is final. Nothing rewrites it, because finance may have edited the entry in Zoho Books since.
+`recorded` and `by_hand` are final. Nothing rewrites it, because finance may have edited the entry in Zoho Books since.
 
 | What went wrong | What happens |
 |---|---|
@@ -200,6 +223,7 @@ stateDiagram-v2
 ```mermaid
 erDiagram
     webhook_events ||--o{ books_entries : "leads to"
+    books_entries ||--o{ decisions : "decided by people"
     webhook_events {
         text event_id PK "from a header, not signed"
         text event_type
@@ -211,12 +235,24 @@ erDiagram
     books_entries {
         text razorpay_id PK "payment or refund ID, signed"
         text event_id FK
-        text status "waiting, recorded or review"
+        text status "waiting, recorded, review or by_hand"
         text reason
         text invoice_id "saved before the write"
         text customer_id
         text books_id "ID in Zoho Books"
         timestamptz updated_at
+    }
+    decisions {
+        bigint id PK
+        text razorpay_id FK
+        text person "email address, or command line"
+        text action "replay or by_hand"
+        text note
+        timestamptz decided_at
+    }
+    nightly_comparisons {
+        date day PK "in India"
+        timestamptz finished_at
     }
     api_limits {
         text name PK
@@ -240,6 +276,8 @@ The guarantee: **each payment is written to Zoho Books at least once and appears
 |---|---|
 | Razorpay sends an event twice | `event_id` is unique |
 | A signed event is copied under a new event ID | `razorpay_id` is unique, and comes from the signed body |
+| The nightly comparison adds an event, and the webhook arrives after all | The same `razorpay_id` |
+| Two people decide at once | The decision only applies to an entry that is still open, in one SQL statement |
 | SQS delivers a message twice | A finished entry is skipped |
 | Two workers have the same payment, or a payment and its refund | A Postgres advisory lock on the payment ID |
 | Zoho saved it, but we did not hear | The unique field in Zoho finds the same payment, and the saved match repeats the same request |
@@ -292,7 +330,7 @@ flowchart TB
     Net -- HTTPS --> GW --> VL -- port 8080 --> T
     T -- port 5432, TLS --> DB
     T -- HTTPS --> SQS
-    T -- HTTPS to Razorpay and Zoho --> Net
+    T -- HTTPS to Razorpay, Zoho and Google --> Net
     T -- logs --> CW
     SM -- at start --> T
     ECR -- image --> T
@@ -301,7 +339,7 @@ flowchart TB
 
 - **Infrastructure** is Terraform in [`infra/`](../infra), applied by hand. **Code** ships on every merge to `main`.
 - **A release** starts the new task, waits until it is healthy, then stops the old one. Two copies overlap for a while, which is safe for the reasons in section 8. If the new one never becomes healthy, ECS goes back by itself.
-- **On your own machine**, `make run` starts the same program with Postgres and stand-ins for SQS, Zoho Books and Razorpay.
+- **On your own machine**, `make run` starts the same program with Postgres and stand-ins for SQS, Zoho Books, Razorpay and Google sign-in.
 
 Steps, rollback and cost are in the [deploy guide](deploy.md).
 
@@ -309,12 +347,15 @@ Steps, rollback and cost are in the [deploy guide](deploy.md).
 
 | Boundary | Protection |
 |---|---|
-| Internet to service | HTTPS. Only two routes exist, and webhooks need a valid HMAC signature. Bodies over 1 MB are refused |
+| Internet to service | HTTPS. Only listed routes exist, and webhooks need a valid HMAC signature. Bodies over 1 MB are refused |
 | Service to database | A private subnet, one firewall rule, and TLS with the certificate checked |
 | Service to Zoho and Razorpay | HTTPS. Zoho gives tokens that last an hour, and the refresh token is limited to invoices and customer payments |
 | GitHub to AWS | A short-lived sign-in that works only from `main` of this repository. No AWS key is stored |
-| People to review list | **Planned:** Google sign-in, with separate rights to view and to replay |
+| People to review page | Google sign-in, and a list of who may look and who may decide. The server checks the role on every request |
 
+- **Signing in** uses OpenID Connect with PKCE, a state and a nonce. Afterwards the browser holds a signed cookie for eight hours, which scripts cannot read. There is no session table, so somebody loses access by leaving the list or by a new `SESSION_KEY`, not by a click.
+- **Forms** that another website submits are refused, by checking where the browser says they come from.
+- **The page** runs no scripts, and escapes every value that comes from Razorpay, Zoho or a person.
 - **Secrets** are in Secrets Manager. Terraform creates the database password but does not write it to its state.
 - **Changing the webhook secret** needs no downtime, because the service accepts the old and new one together.
 - **Logs** never contain bodies, headers or query strings. They do contain payment and invoice numbers.
@@ -330,7 +371,8 @@ The task has a public address, because a NAT gateway costs more than the rest of
 | Zoho, for under 40 minutes | Late | Alarm on logged errors |
 | Zoho, for longer | In the dead-letter queue | Alarm on that queue |
 | Zoho or webhook credentials | Retried, or refused with 401 | Logged errors for Zoho. **Planned** for refused webhooks |
-| Razorpay never sends an event | Missing | **Planned:** nightly comparison |
+| Razorpay never sends an event | Added the next night | Alarm on logged errors |
+| Google sign-in | Not affected. Only the review page is closed, and the command line still works | Somebody who cannot sign in |
 
 Logs are JSON, one line per request and per decision, with the event ID and the payment ID. To follow one payment, search for its ID.
 
@@ -352,6 +394,7 @@ Not worth it today: Kafka, Kubernetes, or splitting into services. One small pro
 
 - **Not compared with a real Zoho Books account.** The stand-in follows the public documentation. The update by custom field, and repeating it for a paid invoice, need checking first.
 - **One task and one database, without a standby.** If either fails, Razorpay's retries cover the time until it is back.
+- **The nightly comparison trusts Zoho Books.** It finds events that never arrived, not entries that were changed or deleted later.
 - **Backups go back one day.** Damage noticed later than that means rebuilding from Razorpay.
 - **Replaying an item does not remove its old message** from the dead-letter queue, so the alarm stays on until someone clears it.
 - **Events are kept forever**, with customer details. A real customer needs a retention period.

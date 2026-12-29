@@ -16,10 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Matota/payment-books-sync/internal/compare"
 	"github.com/Matota/payment-books-sync/internal/config"
 	"github.com/Matota/payment-books-sync/internal/httpapi"
 	"github.com/Matota/payment-books-sync/internal/outbox"
 	"github.com/Matota/payment-books-sync/internal/queue"
+	"github.com/Matota/payment-books-sync/internal/reviewpage"
+	"github.com/Matota/payment-books-sync/internal/signin"
 	"github.com/Matota/payment-books-sync/internal/store"
 	"github.com/Matota/payment-books-sync/internal/worker"
 	"github.com/Matota/payment-books-sync/internal/zoho"
@@ -101,9 +104,13 @@ func run(ctx context.Context, logger *slog.Logger, listener net.Listener, settin
 	defer background.Wait()
 	defer stopBackground()
 
+	comparison := compare.Comparison{Store: events, Razorpay: settings.Razorpay, Logger: logger, Found: dispatcher.Wake}
+	background.Go(func() { comparison.Run(backgroundCtx) })
+
 	webhook := httpapi.Webhook{Secrets: settings.WebhookSecrets, Store: events, Stored: dispatcher.Wake}
+	review := reviewpage.Page{Store: events, SignIn: signin.New(settings.SignIn, logger), PublicURL: settings.SignIn.PublicURL, Logger: logger, Replayed: dispatcher.Wake}
 	server := &http.Server{
-		Handler:           httpapi.New(logger, version, webhook),
+		Handler:           httpapi.New(logger, version, webhook, review.Routes),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -141,18 +148,18 @@ func manage(ctx context.Context, out io.Writer, databaseURL, replayID string) er
 	}
 	defer events.Close()
 	if replayID != "" {
-		if err := events.Replay(ctx, replayID); err != nil {
+		if err := events.Replay(ctx, replayID, "command line"); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, replayID, "is queued. The running service will try it again.")
 		return nil
 	}
-	entries, err := events.Unfinished(ctx)
+	items, err := events.Items(ctx, 1000, store.Waiting, store.Review)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		fmt.Fprintf(out, "%s\t%s\t%s\n", entry.Status, entry.RazorpayID, entry.Reason)
+	for _, item := range items {
+		fmt.Fprintf(out, "%s\t%s\t%s\n", item.Status, item.RazorpayID, item.Reason)
 	}
 	return nil
 }

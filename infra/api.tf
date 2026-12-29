@@ -20,16 +20,32 @@ resource "aws_apigatewayv2_integration" "app" {
 }
 
 # Routes are listed one by one, so nothing is public by accident.
-resource "aws_apigatewayv2_route" "health" {
+resource "aws_apigatewayv2_route" "main" {
+  for_each = toset([
+    "GET /healthz",
+    "POST /webhooks/razorpay",
+    "GET /",
+    "GET /signin",
+    "GET /signin/callback",
+    "POST /signout",
+    "GET /review",
+    "POST /review/replay",
+    "POST /review/by-hand",
+  ])
+
   api_id    = aws_apigatewayv2_api.main.id
-  route_key = "GET /healthz"
+  route_key = each.key
   target    = "integrations/${aws_apigatewayv2_integration.app.id}"
 }
 
-resource "aws_apigatewayv2_route" "razorpay" {
-  api_id    = aws_apigatewayv2_api.main.id
-  route_key = "POST /webhooks/razorpay"
-  target    = "integrations/${aws_apigatewayv2_integration.app.id}"
+moved {
+  from = aws_apigatewayv2_route.health
+  to   = aws_apigatewayv2_route.main["GET /healthz"]
+}
+
+moved {
+  from = aws_apigatewayv2_route.razorpay
+  to   = aws_apigatewayv2_route.main["POST /webhooks/razorpay"]
 }
 
 resource "aws_apigatewayv2_stage" "default" {

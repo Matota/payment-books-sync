@@ -15,6 +15,7 @@ const (
 	Waiting  Status = "waiting"  // not finished, will be tried again
 	Recorded Status = "recorded" // in Zoho Books
 	Review   Status = "review"   // a person must decide
+	ByHand   Status = "by_hand"  // a person finished it in Zoho Books
 )
 
 // Entry is what we know about one payment or refund.
@@ -102,36 +103,94 @@ func (s *Store) QueueAgain(ctx context.Context, eventID string) error {
 	return nil
 }
 
-// Unfinished returns what is in review or still waiting, oldest first.
-func (s *Store) Unfinished(ctx context.Context) ([]Entry, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT razorpay_id, event_id, status, reason, invoice_id, customer_id, books_id
-		FROM books_entries WHERE status <> 'recorded' ORDER BY updated_at`)
-	if err != nil {
-		return nil, fmt.Errorf("list entries: %w", err)
-	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Entry])
-	if err != nil {
-		return nil, fmt.Errorf("list entries: %w", err)
-	}
-	return entries, nil
+// Item is an entry as people see it.
+type Item struct {
+	RazorpayID string
+	Status     Status
+	Reason     string
+	BooksID    string
+	Amount     int64 // in paise
+	UpdatedAt  time.Time
 }
+
+// Items returns entries with one of these statuses, longest untouched first.
+func (s *Store) Items(ctx context.Context, limit int, statuses ...Status) ([]Item, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT razorpay_id, status, reason, books_id, coalesce(
+			payload #>> '{payload,refund,entity,amount}',
+			payload #>> '{payload,payment,entity,amount}', '0')::bigint, updated_at
+		FROM books_entries JOIN webhook_events USING (event_id)
+		WHERE status = ANY($1) ORDER BY updated_at LIMIT $2`, statuses, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list entries: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Item])
+	if err != nil {
+		return nil, fmt.Errorf("list entries: %w", err)
+	}
+	return items, nil
+}
+
+// ErrCannotDecide means the item is unknown, or no longer in a state that
+// allows the decision.
+var ErrCannotDecide = errors.New("this item is unknown, or somebody has already finished it")
 
 // Replay queues an unfinished payment or refund again. It refuses one that is
 // already recorded, because writing it again could undo edits made in Zoho Books.
-func (s *Store) Replay(ctx context.Context, razorpayID string) error {
-	result, err := s.pool.Exec(ctx, `
+func (s *Store) Replay(ctx context.Context, razorpayID, person string) error {
+	return s.decide(ctx, `
 		WITH entry AS (
 			UPDATE books_entries SET status = 'waiting', updated_at = now()
-			WHERE razorpay_id = $1 AND status <> 'recorded'
-			RETURNING event_id
+			WHERE razorpay_id = $1 AND status IN ('waiting', 'review')
+			RETURNING razorpay_id, event_id
+		), queued AS (
+			UPDATE webhook_events SET queued_at = NULL WHERE event_id IN (SELECT event_id FROM entry)
 		)
-		UPDATE webhook_events SET queued_at = NULL WHERE event_id IN (SELECT event_id FROM entry)`, razorpayID)
+		INSERT INTO decisions (razorpay_id, person, action, note)
+		SELECT razorpay_id, $2, 'replay', $3 FROM entry`, razorpayID, person, "")
+}
+
+// FinishByHand closes an item in review that a person solved in Zoho Books.
+func (s *Store) FinishByHand(ctx context.Context, razorpayID, person, note string) error {
+	return s.decide(ctx, `
+		WITH entry AS (
+			UPDATE books_entries SET status = 'by_hand', updated_at = now()
+			WHERE razorpay_id = $1 AND status = 'review'
+			RETURNING razorpay_id
+		)
+		INSERT INTO decisions (razorpay_id, person, action, note)
+		SELECT razorpay_id, $2, 'by_hand', $3 FROM entry`, razorpayID, person, note)
+}
+
+func (s *Store) decide(ctx context.Context, sql, razorpayID, person, note string) error {
+	result, err := s.pool.Exec(ctx, sql, razorpayID, person, note)
 	if err != nil {
-		return fmt.Errorf("replay: %w", err)
+		return fmt.Errorf("save decision: %w", err)
 	}
 	if result.RowsAffected() == 0 {
-		return fmt.Errorf("replay: %s is unknown or already recorded", razorpayID)
+		return ErrCannotDecide
 	}
 	return nil
+}
+
+type Decision struct {
+	RazorpayID string
+	Person     string
+	Action     string
+	Note       string
+	DecidedAt  time.Time
+}
+
+// Decisions returns the latest decisions, newest first.
+func (s *Store) Decisions(ctx context.Context, limit int) ([]Decision, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT razorpay_id, person, action, note, decided_at FROM decisions ORDER BY id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list decisions: %w", err)
+	}
+	decisions, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Decision])
+	if err != nil {
+		return nil, fmt.Errorf("list decisions: %w", err)
+	}
+	return decisions, nil
 }

@@ -9,6 +9,18 @@ variable "alert_email" {
   description = "Receives cost and error alerts. AWS sends a confirmation link first."
 }
 
+variable "review_finance" {
+  type        = list(string)
+  default     = []
+  description = "Google addresses that may decide on the review page."
+}
+
+variable "review_viewers" {
+  type        = list(string)
+  default     = []
+  description = "Google addresses that may only look at the review page."
+}
+
 variable "monthly_budget_usd" {
   type    = number
   default = 40
