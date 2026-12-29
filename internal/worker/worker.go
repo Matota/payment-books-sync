@@ -50,7 +50,7 @@ func (w *Worker) next(ctx context.Context) error {
 		sleep(ctx, min(left, time.Second))
 		return nil
 	}
-	message, ok, err := w.Queue.Receive(ctx)
+	message, ok, err := w.receive(ctx)
 	if err != nil || !ok {
 		return err
 	}
@@ -89,6 +89,20 @@ func (w *Worker) next(ctx context.Context) error {
 	w.Logger.Log(ctx, level, "event not handled",
 		"event_id", message.EventID, "attempt", message.Attempt, "next", next, "error", failure)
 	return w.Queue.Retry(replyCtx, message, delay)
+}
+
+// receive lets a request that is under way finish when the service stops.
+// Cutting it off could lose a message that SQS is just handing over, and SQS
+// would then hide it for two minutes.
+func (w *Worker) receive(ctx context.Context) (queue.Message, bool, error) {
+	receiveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		sleep(receiveCtx, time.Second)
+		cancel()
+	})
+	defer stop()
+	return w.Queue.Receive(receiveCtx)
 }
 
 // Backoff returns how long to wait after a failed attempt: with 30 seconds, it

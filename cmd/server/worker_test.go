@@ -393,3 +393,26 @@ func TestTwoCopiesOfTheServiceShareOneLimit(t *testing.T) {
 		t.Errorf("20 calls took %s, want about 1.9s", took)
 	}
 }
+
+// SQS hides a message for two minutes once it hands it over, so a stop must not
+// drop one on the way.
+func TestStoppingLeavesNoMessageHidden(t *testing.T) {
+	system, fake := newBooks(t)
+	for number := range 300 {
+		fake.AddInvoice(fmt.Sprintf("INV-%d", number), fmt.Sprintf("order_%d", number), 500_00)
+	}
+	for round := range 15 {
+		address, stop := start(t, system.settings)
+		for number := range 20 {
+			deliver(t, address, paymentEvent(round*20+number, 500))
+		}
+		stop()
+		output, err := system.sqs.GetQueueAttributes(t.Context(), &sqs.GetQueueAttributesInput{
+			QueueUrl: &system.settings.QueueURL, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameAll},
+		})
+		must(t, err)
+		if hidden := output.Attributes["ApproximateNumberOfMessagesNotVisible"]; hidden != "0" {
+			t.Fatalf("round %d: %s messages are hidden after the stop", round, hidden)
+		}
+	}
+}
