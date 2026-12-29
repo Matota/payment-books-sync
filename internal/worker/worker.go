@@ -47,7 +47,7 @@ func (w *Worker) next(ctx context.Context) error {
 	if left, err := w.Limiter.Paused(ctx); err != nil {
 		return err
 	} else if left > 0 {
-		sleep(ctx, left)
+		sleep(ctx, min(left, time.Second))
 		return nil
 	}
 	message, ok, err := w.Queue.Receive(ctx)
@@ -68,9 +68,18 @@ func (w *Worker) next(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return w.Queue.Retry(replyCtx, message, 0)
 	}
+	if errors.Is(failure, store.ErrPaused) {
+		// A daily limit can last for hours, which would use up every attempt.
+		// The limit is not this event's fault, so give it a new message.
+		w.Logger.Warn("event waits: Zoho is limiting calls", "event_id", message.EventID)
+		if err := w.Books.Store.QueueAgain(replyCtx, message.EventID); err != nil {
+			return err
+		}
+		return w.Queue.Done(replyCtx, message)
+	}
 	delay := Backoff(w.RetryDelay, message.Attempt)
 	level := slog.LevelError
-	if errors.Is(failure, errTooEarly) || errors.Is(failure, store.ErrPaused) {
+	if errors.Is(failure, errTooEarly) {
 		level = slog.LevelWarn // expected, and usually solved by the next attempt
 	}
 	next := "retry in " + delay.String()

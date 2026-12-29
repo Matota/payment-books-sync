@@ -144,7 +144,7 @@ func manage(ctx context.Context, out io.Writer, databaseURL, replayID string) er
 		if err := events.Replay(ctx, replayID); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, replayID, "will be tried again within seconds")
+		fmt.Fprintln(out, replayID, "is queued. The running service will try it again.")
 		return nil
 	}
 	entries, err := events.Unfinished(ctx)

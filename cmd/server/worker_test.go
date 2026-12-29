@@ -322,6 +322,36 @@ func TestZohoLimitPausesAllCallsAndUsesNoAttempts(t *testing.T) {
 	if left < 50*time.Second || left > time.Minute {
 		t.Errorf("paused for another %s, want about a minute", left)
 	}
+
+	// Let the pause end twice. The event must still have all its attempts.
+	for refused := int64(2); refused <= 3; refused++ {
+		must(t, exec(t.Context(), system.db, "UPDATE api_limits SET paused_until = now() - interval '1 hour'"))
+		for deadline := time.Now().Add(20 * time.Second); calls.Load() < refused && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	system.waitUntilWaitingMessagesAreNew(t)
+}
+
+// waitUntilWaitingMessagesAreNew checks that no queued message has used an attempt.
+func (s *system) waitUntilWaitingMessagesAreNew(t *testing.T) {
+	t.Helper()
+	for deadline, seen := time.Now().Add(10*time.Second), 0; seen < 2; {
+		if time.Now().After(deadline) {
+			t.Fatalf("found %d waiting messages, want 2", seen)
+		}
+		output, err := s.sqs.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{
+			QueueUrl: &s.settings.QueueURL, MaxNumberOfMessages: 10,
+			MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameApproximateReceiveCount},
+		})
+		must(t, err)
+		for _, message := range output.Messages {
+			seen++
+			if count := message.Attributes["ApproximateReceiveCount"]; count != "1" {
+				t.Errorf("%s has used attempts: received %s times", *message.Body, count)
+			}
+		}
+	}
 }
 
 func TestExpiredTokenIsReplaced(t *testing.T) {

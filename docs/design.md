@@ -39,7 +39,7 @@ flowchart LR
 | Razorpay [waits 5 seconds](https://razorpay.com/docs/webhooks/best-practices) for a reply | Store and reply. Never call Zoho in the request |
 | Events can repeat and arrive out of order | Unique event ID. A refund that arrives before its payment waits and retries |
 | After 24 hours of failures the webhook is disabled | Alert on the first failed delivery. The nightly job fills the gap |
-| Zoho Books allows [30 calls a minute, and 1,000 a day on the free plan](https://www.zoho.com/books/api/v3/) | One rate limiter in Postgres, shared by all copies of the service, set to 28 a minute. If Zoho still refuses, all calls stop for a minute, then for twice as long each time, up to an hour. At two calls a payment, the free plan covers about 500 payments a day |
+| Zoho Books allows [30 calls a minute, and 1,000 a day on the free plan](https://www.zoho.com/books/api/v3/) | One rate limiter in Postgres, shared by all copies of the service, set to 28 a minute. If Zoho still refuses, all calls stop for a minute, then for twice as long each time, up to an hour. Waiting for the limit does not use up an event's attempts. At two calls a payment, the free plan covers about 500 payments a day |
 
 ## Not posting twice
 

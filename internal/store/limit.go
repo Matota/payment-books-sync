@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrPaused means Zoho asked us to slow down and the pause is not over.
-var ErrPaused = errors.New("calls to Zoho are paused")
+// ErrPaused means Zoho asked us to slow down, just now or earlier.
+var ErrPaused = errors.New("Zoho Books is limiting our calls")
 
 // Limiter spaces out calls to Zoho. The state is in Postgres, so all running
 // copies of the service share one limit.

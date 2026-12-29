@@ -94,6 +94,14 @@ func (s *Store) SaveEntry(ctx context.Context, entry Entry) error {
 	return nil
 }
 
+// QueueAgain makes the dispatcher send a new message for an event.
+func (s *Store) QueueAgain(ctx context.Context, eventID string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE webhook_events SET queued_at = NULL WHERE event_id = $1`, eventID); err != nil {
+		return fmt.Errorf("queue again: %w", err)
+	}
+	return nil
+}
+
 // Unfinished returns what is in review or still waiting, oldest first.
 func (s *Store) Unfinished(ctx context.Context) ([]Entry, error) {
 	rows, err := s.pool.Query(ctx, `

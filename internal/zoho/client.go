@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Matota/payment-books-sync/internal/store"
 )
 
 type Settings struct {
@@ -234,7 +236,10 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 			continue
 		}
 		if status == http.StatusTooManyRequests {
-			return errors.Join(errors.New("Zoho Books is limiting our calls"), c.limiter.Pause(ctx))
+			if err := c.limiter.Pause(ctx); err != nil {
+				return err
+			}
+			return store.ErrPaused
 		}
 		var result struct {
 			Code    int    `json:"code"`
