@@ -10,11 +10,12 @@ import (
 )
 
 // New returns the service's HTTP handler.
-func New(logger *slog.Logger, version string) http.Handler {
+func New(logger *slog.Logger, version string, webhook Webhook) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": version})
 	})
+	mux.HandleFunc("POST /webhooks/razorpay", webhook.serve(logger))
 	return logRequests(logger, mux)
 }
 

@@ -1,6 +1,6 @@
 # Design: payment-to-books sync
 
-Status: draft for review, 28 December 2026. Only the skeleton is built.
+Status: draft for review, 29 December 2026. Steps 1 and 2 below are built.
 
 ## Problem
 
@@ -27,8 +27,8 @@ flowchart LR
 ```
 
 1. **Receive.** Check the signature against the raw body, store the event under its Razorpay event ID, and reply. A repeated ID is acknowledged and ignored.
-2. **Queue.** Send stored events to SQS. A sweeper resends any that were stored but never queued, so a crash between the two steps loses nothing.
-3. **Match.** Find the invoice whose number is in the order receipt. No match, or a different amount, goes to the review list.
+2. **Queue.** Send the event ID to SQS as soon as it is stored. Every five seconds, a sweep sends any that were stored but never queued, so a crash or a queue outage loses nothing. Customer details stay in the database.
+3. **Match.** Look up the order in Razorpay, because the event has only its ID, and find the invoice whose number is in the order receipt. No match, or a different amount, goes to the review list.
 4. **Write.** Create the payment in Zoho Books, keyed by the Razorpay payment ID.
 5. **Compare.** Each night, list what is in one system and not the other. This also catches events that never arrived.
 
@@ -45,7 +45,7 @@ flowchart LR
 
 The network can fail after Zoho saves a payment and before we hear back, so a retry must be safe. Remembering in our own database is not enough, because we would not know the first call worked.
 
-Zoho Books can [update or create a payment by a unique custom field](https://www.zoho.com/books/api/v3/customer-payments/). We store the Razorpay payment ID in that field and send the same request on every retry, so a repeat updates the same entry and does not add a second one. The test for this is 500 events with 100 repeats and no double entries.
+Zoho Books can [update or create a payment by a unique custom field](https://www.zoho.com/books/api/v3/customer-payments/). We store the Razorpay payment ID in that field and send the same request on every retry, so a repeat updates the same entry and does not add a second one. This also covers a gap in step 1: the signature covers the body but not the event ID, so someone who copied a signed event could resend it under a new ID. The test for this is 500 events with 100 repeats and no double entries.
 
 ## Choices
 
